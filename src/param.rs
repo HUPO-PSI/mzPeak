@@ -457,6 +457,22 @@ impl From<SourceFile> for mzdata::meta::SourceFile {
     }
 }
 
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct Target {
+    pub id: String,
+    pub parameters: Vec<MetaParam>,
+}
+
+impl Target {
+    pub fn new(id: String, parameters: Vec<MetaParam>) -> Self {
+        Self { id, parameters }
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, MetaParam> {
+        self.parameters.iter()
+    }
+}
+
 /// An adaption of [`mzdata::meta::ScanSettings`]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ScanSettings {
@@ -465,7 +481,7 @@ pub struct ScanSettings {
     /// List with the source files containing the acquisition settings
     pub source_file_refs: Vec<String>,
     /// Target list (or 'inclusion list') configured prior to the run
-    pub targets: Vec<Vec<MetaParam>>,
+    pub targets: Vec<Target>,
     /// The controlled vocabulary and user parameters of the settings
     pub parameters: Vec<MetaParam>,
 }
@@ -477,8 +493,8 @@ impl From<&mzdata::meta::ScanSettings> for ScanSettings {
             source_file_refs: value.source_file_refs.clone(),
             targets: value
                 .targets
-                .iter()
-                .map(|v| v.iter().map(MetaParam::from).collect())
+                .iter().enumerate()
+                .map(|(i, v)| Target::new(i.to_string(), v.iter().map(MetaParam::from).collect()))
                 .collect(),
             parameters: value.params.iter().map(MetaParam::from).collect(),
         }
@@ -498,7 +514,7 @@ impl From<ScanSettings> for mzdata::meta::ScanSettings {
             value
                 .targets
                 .into_iter()
-                .map(|v| v.into_iter().map(mzdata::Param::from).collect())
+                .map(|v| v.parameters.into_iter().map(mzdata::Param::from).collect())
                 .collect(),
         )
     }
@@ -508,13 +524,21 @@ impl From<ScanSettings> for mzdata::meta::ScanSettings {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Contact {
     /// The name of the contact person. This is equivalent to `MS:1000586|contact name` (http://purl.obolibrary.org/obo/MS_1000586)
-    #[serde(default)]
-    pub contact_name: Option<String>,
-    /// The home institute of the contact person. This is equivalent to `MS:1000590|contact affiliation` (http://purl.obolibrary.org/obo/MS_1000590)
-    #[serde(default)]
-    pub contact_affiliation: Option<String>,
+    // #[serde(default)]
+    // pub contact_name: Option<String>,
     #[serde(default)]
     pub parameters: Vec<MetaParam>,
+}
+
+impl Contact {
+    pub fn new(parameters: Vec<MetaParam>) -> Self {
+        Self { parameters }
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        const TARGET: Option<mzdata::params::CURIE> = Some(curie!(MS:1000586));
+        self.parameters.iter().find(|v| v.accession == TARGET).and_then(|v| v.value.as_str())
+    }
 }
 
 /// An adaptation of [`mzdata::meta::FileDescription`]
@@ -588,7 +612,7 @@ impl From<&mzdata::meta::Software> for Software {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ProcessingMethod {
     pub order: i8,
-    pub software_reference: String,
+    pub software_id: String,
     pub parameters: Vec<MetaParam>,
 }
 
@@ -596,7 +620,7 @@ impl From<ProcessingMethod> for mzdata::meta::ProcessingMethod {
     fn from(value: ProcessingMethod) -> Self {
         Self {
             order: value.order,
-            software_reference: value.software_reference,
+            software_reference: value.software_id,
             params: value.parameters.into_iter().map(|p| p.into()).collect(),
         }
     }
@@ -606,7 +630,7 @@ impl From<&mzdata::meta::ProcessingMethod> for ProcessingMethod {
     fn from(value: &mzdata::meta::ProcessingMethod) -> Self {
         Self {
             order: value.order,
-            software_reference: value.software_reference.clone(),
+            software_id: value.software_reference.clone(),
             parameters: value.iter_params().cloned().map(MetaParam::from).collect(),
         }
     }
@@ -713,17 +737,17 @@ pub struct InstrumentConfiguration {
     /// A set of parameters that describe the instrument such as the model name or serial number
     pub parameters: Vec<MetaParam>,
     /// A reference to the data acquisition software involved in processing this configuration
-    pub software_reference: String,
+    pub software_id: String,
     /// A unique identifier translated to an ordinal identifying this configuration
     pub id: u32,
     /// A reference to the scan settings that governed this configuration, if any.
-    pub scan_settings_reference: Option<String>
+    pub scan_settings_id: Option<String>
 }
 
 impl InstrumentConfiguration {
     fn renumber_components(&mut self) {
         for (i, comp) in self.components.iter_mut().enumerate() {
-            comp.order = (i as u8 + 1)
+            comp.order = i as u8 + 1
         }
     }
 }
@@ -733,7 +757,7 @@ impl From<InstrumentConfiguration> for mzdata::meta::InstrumentConfiguration {
         Self {
             components: value.components.into_iter().map(|v| v.into()).collect(),
             params: value.parameters.into_iter().map(|v| v.into()).collect(),
-            software_reference: value.software_reference,
+            software_reference: value.software_id,
             id: value.id,
         }
     }
@@ -744,9 +768,9 @@ impl From<&mzdata::meta::InstrumentConfiguration> for InstrumentConfiguration {
         let mut this = Self {
             components: value.components.iter().map(Component::from).collect(),
             parameters: value.iter_params().cloned().map(MetaParam::from).collect(),
-            software_reference: value.software_reference.clone(),
+            software_id: value.software_reference.clone(),
             id: value.id,
-            scan_settings_reference: None
+            scan_settings_id: None
         };
         this.renumber_components();
         this

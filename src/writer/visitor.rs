@@ -1128,7 +1128,7 @@ pub struct ScanBuilder {
     ion_injection_time: Float32Builder,
     ion_mobility_value: Float64Builder,
     ion_mobility_type: CURIEBuilder,
-    instrument_configuration_ref: UInt32Builder,
+    instrument_configuration_id: UInt32Builder,
     spectrum_reference: LargeStringBuilder,
     parameters: ParamListBuilder,
     scan_windows: LargeListBuilder<ScanWindowBuilder>,
@@ -1217,7 +1217,7 @@ impl VisitorBase for ScanBuilder {
         self.ion_injection_time.append_null();
         self.ion_mobility_value.append_null();
         self.ion_mobility_type.append_null();
-        self.instrument_configuration_ref.append_null();
+        self.instrument_configuration_id.append_null();
         self.spectrum_reference.append_null();
         self.parameters.append_null();
         self.scan_windows.append_null();
@@ -1245,7 +1245,7 @@ impl StructVisitor<(u64, u64, &mzdata::spectrum::ScanEvent)> for ScanBuilder {
         self.ion_mobility_value.append_option(item.ion_mobility());
         self.ion_mobility_type
             .append_option(item.ion_mobility_type().and_then(|v| v.curie()).as_ref());
-        self.instrument_configuration_ref
+        self.instrument_configuration_id
             .append_value(item.instrument_configuration_id);
         self.spectrum_reference
             .append_option(item.spectrum_reference.as_ref());
@@ -1291,7 +1291,7 @@ impl ArrayBuilder for ScanBuilder {
             finish_it!(self.ion_injection_time),
             finish_it!(self.ion_mobility_value),
             self.ion_mobility_type.finish(),
-            finish_it!(self.instrument_configuration_ref),
+            finish_it!(self.instrument_configuration_id),
             finish_it!(self.spectrum_reference),
             self.parameters.finish(),
             finish_it!(self.scan_windows),
@@ -1311,7 +1311,7 @@ impl ArrayBuilder for ScanBuilder {
             finish_cloned!(self.ion_injection_time),
             finish_cloned!(self.ion_mobility_value),
             self.ion_mobility_type.finish_cloned(),
-            finish_cloned!(self.instrument_configuration_ref),
+            finish_cloned!(self.instrument_configuration_id),
             finish_cloned!(self.spectrum_reference),
             self.parameters.finish_cloned(),
             finish_cloned!(self.scan_windows),
@@ -1900,7 +1900,7 @@ impl VisitorBase for SelectedIonBuilder {
             ),
             metacol!("charge state", [fields[4].name()], curie!(MS:1000041)),
             metacol!(
-                "intensity",
+                "peak intensity",
                 [fields[5].name()],
                 curie!(MS:1000042),
                 Unit::DetectorCounts
@@ -2122,7 +2122,7 @@ pub struct SpectrumDetailsBuilder {
     base_peak_mz: Float64Builder,
     base_peak_intensity: Float32Builder,
     total_ion_current: Float32Builder,
-    data_processing_ref: LargeStringBuilder,
+    data_processing_id: LargeStringBuilder,
     parameters: ParamListBuilder,
     auxiliary_arrays: LargeListBuilder<AuxiliaryArrayBuilder>,
     number_of_auxiliary_arrays: UInt32Builder,
@@ -2175,7 +2175,7 @@ impl VisitorBase for SpectrumDetailsBuilder {
             ),
             field!("number_of_auxiliary_arrays", DataType::UInt32),
             field!(
-                "polynomial_delta_coordinate_interpolation",
+                "polynomial_delta_coordinate_interpolation_parameters",
                 DataType::LargeList(field!("item", DataType::Float64))
             ),
         ];
@@ -2201,7 +2201,7 @@ impl VisitorBase for SpectrumDetailsBuilder {
         self.base_peak_mz.append_null();
         self.base_peak_intensity.append_null();
         self.total_ion_current.append_null();
-        self.data_processing_ref.append_null();
+        self.data_processing_id.append_null();
         self.parameters.append_null();
         self.auxiliary_arrays.append_null();
         self.number_of_auxiliary_arrays.append_null();
@@ -2262,7 +2262,7 @@ impl VisitorBase for SpectrumDetailsBuilder {
                 Unit::DetectorCounts
             ),
             metacol!(
-                "polynomial delta coordinate interpolation",
+                "polynomial delta coordinate interpolation parameters",
                 [fields[18].name()],
                 curie!(MS:1003821)
             )
@@ -2416,7 +2416,7 @@ impl SpectrumDetailsBuilder {
             }
         }
 
-        self.data_processing_ref.append_null();
+        self.data_processing_id.append_null();
 
         if let Some(arrays) = entry_derived.auxiliary_arrays.as_ref() {
             let b = self.auxiliary_arrays.values();
@@ -2497,7 +2497,7 @@ impl ArrayBuilder for SpectrumDetailsBuilder {
             finish_it!(self.base_peak_mz),
             finish_it!(self.base_peak_intensity),
             finish_it!(self.total_ion_current),
-            finish_it!(self.data_processing_ref),
+            finish_it!(self.data_processing_id),
             self.parameters.finish(),
             finish_it!(self.auxiliary_arrays),
             finish_it!(self.number_of_auxiliary_arrays),
@@ -2527,7 +2527,7 @@ impl ArrayBuilder for SpectrumDetailsBuilder {
             finish_cloned!(self.base_peak_mz),
             finish_cloned!(self.base_peak_intensity),
             finish_cloned!(self.total_ion_current),
-            finish_cloned!(self.data_processing_ref),
+            finish_cloned!(self.data_processing_id),
             self.parameters.finish_cloned(),
             finish_cloned!(self.auxiliary_arrays),
             finish_cloned!(self.number_of_auxiliary_arrays),

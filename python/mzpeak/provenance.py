@@ -10,6 +10,7 @@ try:
     from asn1crypto import algos, cms, pem
     from asn1crypto import x509 as x509_asn1
     from cryptography import x509
+    from cryptography.exceptions import InternalError
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ed25519
     has_crypto = True
@@ -374,4 +375,11 @@ def segment_signatures_from_table(
         if col.null_count > 0:
             raise ValueError(f"Column {name!r} contains nulls")
         columns[name] = col.to_pylist()
-    return [SegmentSignature(*row, signed=True) for row in zip(*(columns[n] for n in names))]
+    segments = [SegmentSignature(*row) for row in zip(*(columns[n] for n in names))]
+    for seg in segments:
+        try:
+            if cms.ContentInfo.load(seg.signature):
+                seg.signed = True
+        except (TypeError, ValueError, InternalError):
+            pass
+    return segments
