@@ -15,6 +15,7 @@ try:
     from cryptography.hazmat.primitives.asymmetric import ed25519
     has_crypto = True
 except ImportError:
+    InternalError = Exception
     has_crypto = False
 
 if TYPE_CHECKING:

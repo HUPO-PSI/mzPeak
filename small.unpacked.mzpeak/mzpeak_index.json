@@ -6,7 +6,7 @@
       "data_kind": "data_arrays",
       "column_mapping": [],
       "parameters": [],
-      "checksum": "c5703446ded482bb5f054d2c4cb5ec80337fd41dee874e13e5a9b584fded189bd2cec26ce89412b025cd93953b4a65d0cfe5b26dbe747cf05c7c09736941b00e"
+      "checksum": "002968c785cd0f671ead234c043112b870d4aee8712f0be7905f0bba9de1a1596c44d69fe8594e6be3ab9e3f52411a9d70508a8f4b0662fe1c62e8a768bfd135"
     },
     {
       "name": "spectra_peaks.parquet",
@@ -90,14 +90,14 @@
           "unit": "MS:1000131"
         },
         {
-          "name": "polynomial delta coordinate interpolation",
-          "path": "polynomial_delta_coordinate_interpolation",
+          "name": "polynomial delta coordinate interpolation parameters",
+          "path": "polynomial_delta_coordinate_interpolation_parameters",
           "accession": "MS:1003821",
           "unit": null
         }
       ],
       "parameters": [],
-      "checksum": "dfb01dce61145d3d16c87bd7114bb3e1d8e6fc32f920c920bb9e0b9e62707b497bec0fe2acf0f04121319e712afd9f1e380377fa67067436ca7bc218e41a3f7b"
+      "checksum": "1d72975c517f30a4f6e684bdfcd365a0cd3f7f38bd480f93a8eb604931fd120816a945d4735523a5bde7ca2ca1dd511d6aa40443290cf3aa513f12b7cd0d2a01"
     },
     {
       "name": "spectra_metadata_scans.parquet",
@@ -142,7 +142,7 @@
         }
       ],
       "parameters": [],
-      "checksum": "a27f21a00499adbebcf2d2c9cdb109f04d4f55178e23fa6e0e818ab8e5d30d718ced03802aa6ed950604d82a1ee3954ab97d3afbcbf257dc7dd91bd60e135ff7"
+      "checksum": "0c1272711ec7aeeb31f9caa2bd77dc3de2c5c40e50fc1c8e6f36642750942d4eb9603b12e0932e9cc804199bbd1be4813f38a4874052c9ef74da05ca3de903af"
     },
     {
       "name": "spectra_metadata_precursors.parquet",
@@ -182,7 +182,7 @@
         }
       ],
       "parameters": [],
-      "checksum": "8691416a42d271b31eb7de758cada91867b8747e0fba7f3c8fd76a0073ad721a684de19290646846e38f97bbb9d91bd5067e3ed6e4fc0c708b16ed8524cb9746"
+      "checksum": "19f845d0b056c018a7df494e26a0d8a101180b86892ead0888c286bc958eaf07c76859f81f71daab20edb591bdd4c99a4bad963f96acd7f5e12af8caf2a8a2ee"
     },
     {
       "name": "spectra_metadata_selected_ions.parquet",
@@ -202,14 +202,14 @@
           "unit": null
         },
         {
-          "name": "intensity",
+          "name": "peak intensity",
           "path": "peak_intensity",
           "accession": "MS:1000042",
           "unit": "MS:1000131"
         }
       ],
       "parameters": [],
-      "checksum": "131dc40da2e3528614274ebbb34adb734001206e694fcbf7adf283f5e4f5a536ecbe9212b74662ae9d939568232a4e40eaf7b99c0ef4981571dd6d1f5a8ff48e"
+      "checksum": "e27fef4803419546db2a3553e7b6aea0d8aa192dcd1abd9730ecc5b68903159abc01445f34e76f495ab44b1a0e05ba5d62c8a3141bcbbc461341efae67cfe09e"
     },
     {
       "name": "chromatograms_metadata.parquet",
@@ -237,7 +237,7 @@
         }
       ],
       "parameters": [],
-      "checksum": "7836b05d9e272423c310fe0e31d5cd5ac724693b76865c39e988cb2ea6ef62996d2c831b8631c790804448e6ec525c82af6acf8c6809c4aa51d4c8c2bbcac8a2"
+      "checksum": "1154fdfa1f9346f012773abbb9dbc4cb7f096caa826e3032896cdeee79b53c9a7540f800436b300ee5269bed833d4d6c3081337a0002ac1cbe929e28decff22b"
     },
     {
       "name": "chromatograms_metadata_precursors.parquet",
@@ -297,7 +297,7 @@
           "unit": null
         },
         {
-          "name": "intensity",
+          "name": "peak intensity",
           "path": "peak_intensity",
           "accession": "MS:1000042",
           "unit": "MS:1000131"
@@ -312,10 +312,51 @@
       "data_kind": "data_arrays",
       "column_mapping": [],
       "parameters": [],
-      "checksum": "7cb2a58fa03693e866a4907f0e7b70e7ed2b000c6ef87183c045a950ea629f6603339f6a911448106867a7560a6b320e4af281e0e7bbe2a500c7554ceb183a8c"
+      "checksum": "f30507e8faadb74ae5f942c90fed84fdc2240239d3c73da0312b9176cd209072cafb3a26ab74eb3ff33d09f3247a1540c64daeddc9a3271103d81d33ac01812d"
     }
   ],
   "metadata": {
+    "sample_list": [
+      {
+        "id": "_x0031_",
+        "name": "",
+        "parameters": [
+          {
+            "accession": "MS:1000002",
+            "name": "sample name",
+            "value": 1
+          }
+        ]
+      }
+    ],
+    "data_processing_method_list": [
+      {
+        "id": "pwiz_Reader_Thermo_conversion",
+        "methods": [
+          {
+            "order": 1,
+            "parameters": [
+              {
+                "accession": "MS:1000544",
+                "name": "Conversion to mzML",
+                "value": null
+              }
+            ],
+            "software_id": "pwiz"
+          },
+          {
+            "order": 2,
+            "parameters": [
+              {
+                "name": "conversion options",
+                "value": "-y -z -u small.mzML -o small.mzpeak"
+              }
+            ],
+            "software_id": "mzpeak_prototyping_convert1"
+          }
+        ]
+      }
+    ],
     "cv_list": [
       {
         "full_name": "Proteomics Standards Initiative Mass Spectrometry Ontology",
@@ -330,39 +371,7 @@
         "version": "2026-01-16"
       }
     ],
-    "data_processing_method_list": [
-      {
-        "id": "pwiz_Reader_Thermo_conversion",
-        "methods": [
-          {
-            "order": 0,
-            "parameters": [
-              {
-                "accession": "MS:1000544",
-                "name": "Conversion to mzML",
-                "value": null
-              }
-            ],
-            "software_reference": "pwiz"
-          }
-        ]
-      },
-      {
-        "id": "mzpeak_conversion1",
-        "methods": [
-          {
-            "order": 1,
-            "parameters": [
-              {
-                "name": "conversion options",
-                "value": "-y -z -u small.mzML -o small.mzpeak"
-              }
-            ],
-            "software_reference": "mzpeak_prototyping_convert1"
-          }
-        ]
-      }
-    ],
+    "version": "0.9.0",
     "software_list": [
       {
         "id": "Xcalibur",
@@ -398,29 +407,6 @@
         "version": "0.1.0"
       }
     ],
-    "sample_list": [
-      {
-        "id": "_x0031_",
-        "name": "",
-        "parameters": [
-          {
-            "accession": "MS:1000002",
-            "name": "sample name",
-            "value": 1
-          }
-        ]
-      }
-    ],
-    "scan_settings_list": [],
-    "run": {
-      "default_data_processing_id": "pwiz_Reader_Thermo_conversion",
-      "default_instrument_configuration_id": 0,
-      "default_source_file_id": "RAW1",
-      "id": "small",
-      "parameters": [],
-      "start_time": "2005-07-20T19:44:22Z"
-    },
-    "version": "0.9.0",
     "instrument_configuration_list": [
       {
         "components": [
@@ -476,8 +462,8 @@
             "value": "SN06061F"
           }
         ],
-        "scan_settings_reference": null,
-        "software_reference": "Xcalibur"
+        "scan_settings_id": null,
+        "software_id": "Xcalibur"
       },
       {
         "components": [
@@ -533,10 +519,19 @@
             "value": "SN06061F"
           }
         ],
-        "scan_settings_reference": null,
-        "software_reference": "Xcalibur"
+        "scan_settings_id": null,
+        "software_id": "Xcalibur"
       }
     ],
+    "run": {
+      "default_data_processing_id": "pwiz_Reader_Thermo_conversion",
+      "default_instrument_configuration_id": 0,
+      "default_source_file_id": "RAW1",
+      "id": "small",
+      "parameters": [],
+      "start_time": "2005-07-20T19:44:22Z"
+    },
+    "scan_settings_list": [],
     "file_description": {
       "contents": [
         {
