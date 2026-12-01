@@ -1469,6 +1469,55 @@ mod test {
     use std::io;
 
     #[test_log::test]
+    fn test_chromatogram_time_unit_in_array_index() -> io::Result<()> {
+        use mzdata::spectrum::{ChromatogramDescription, ChromatogramType, DataArray};
+        let make = || {
+            let mut arrays = BinaryArrayMap::new();
+            let mut time = DataArray::from_name_and_type(&ArrayType::TimeArray, BinaryDataArrayType::Float64);
+            time.extend(&[60.0f64, 120.0, 180.0, 240.0]).unwrap();
+            time.unit = Unit::Second;
+            arrays.add(time);
+            let mut values = DataArray::from_name_and_type(&ArrayType::IntensityArray, BinaryDataArrayType::Float64);
+            values.extend(&[10.0f64, 20.0, 30.0, 40.0]).unwrap();
+            arrays.add(values);
+            let descr = ChromatogramDescription {
+                id: "TIC".into(),
+                index: 0,
+                chromatogram_type: ChromatogramType::TotalIonCurrentChromatogram,
+                ..Default::default()
+            };
+            Chromatogram::new(descr, arrays)
+        };
+
+        for chunking in [None, Some(ChunkingStrategy::Delta { chunk_size: 50.0 })] {
+            let mut buf = io::Cursor::new(Vec::<u8>::with_capacity(2usize.pow(16u32)));
+            let builder = MzPeakWriter::<io::Cursor<Vec<u8>>>::builder()
+                .chromatogram_chunked_encoding(chunking.clone())
+                .sample_array_types_from_chromatograms([make()].into_iter());
+            let mut writer = builder.build(&mut buf, true);
+            writer.write_chromatogram(&make())?;
+            writer.finish()?;
+            drop(writer);
+
+            let mut reader = MzPeakReader::from_buf(buf.into_inner().into())?;
+            let chrom = reader.get_chromatogram(0).unwrap();
+            let time = chrom.arrays.get(&ArrayType::TimeArray).unwrap();
+            assert_eq!(time.to_f64().unwrap().to_vec(), vec![60.0, 120.0, 180.0, 240.0], "{chunking:?}");
+            let time_entries: Vec<_> = reader
+                .metadata
+                .chromatogram_array_indices()
+                .iter()
+                .filter(|e| e.array_type == ArrayType::TimeArray)
+                .collect();
+            assert!(!time_entries.is_empty(), "{chunking:?}: no time array in the index");
+            for e in time_entries {
+                assert_eq!(e.unit, Unit::Second, "{chunking:?}: {} ({:?})", e.path, e.buffer_format);
+            }
+        }
+        Ok(())
+    }
+
+    #[test_log::test]
     fn test_isolation_window_target_only_round_trip() -> io::Result<()> {
         let mut reader = mzdata::MZReader::open_path("small.mzML")?;
         let mut buf = io::Cursor::new(Vec::<u8>::with_capacity(2usize.pow(16u32)));
