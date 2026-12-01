@@ -1469,6 +1469,40 @@ mod test {
     use std::io;
 
     #[test_log::test]
+    fn test_isolation_window_target_only_round_trip() -> io::Result<()> {
+        let mut reader = mzdata::MZReader::open_path("small.mzML")?;
+        let mut buf = io::Cursor::new(Vec::<u8>::with_capacity(2usize.pow(16u32)));
+        let builder = MzPeakWriter::<io::Cursor<Vec<u8>>>::builder()
+            .sample_array_types_from_spectrum_source(&mut reader);
+        let mut writer = builder.build(&mut buf, true);
+        let mut n_windows = 0;
+        writer.write_all_owned(reader.iter().map(|mut s| {
+            // The source gives only the target m/z, no bounds
+            if let Some(prec) = s.precursor_mut() {
+                prec.isolation_window.lower_bound = 0.0;
+                prec.isolation_window.upper_bound = 0.0;
+                prec.isolation_window.flags = mzdata::spectrum::IsolationWindowState::Explicit;
+                n_windows += 1;
+            }
+            s
+        }))?;
+        writer.finish()?;
+        drop(writer);
+        assert!(n_windows > 0);
+
+        let mut reader = MzPeakReader::from_buf(buf.into_inner().into())?;
+        for i in 0..reader.len() {
+            if let Some(prec) = reader.get_spectrum(i).unwrap().precursor() {
+                let w = &prec.isolation_window;
+                assert!(w.target > 0.0);
+                assert_eq!(w.lower_bound, 0.0, "spectrum {i}: lower bound invented as {}", w.lower_bound);
+                assert_eq!(w.upper_bound, 0.0, "spectrum {i}: upper bound invented as {}", w.upper_bound);
+            }
+        }
+        Ok(())
+    }
+
+    #[test_log::test]
     fn test_array_sampling_with_transforms() -> io::Result<()> {
         let mut reader = mzdata::MZReader::open_path("small.mzML")?;
 
