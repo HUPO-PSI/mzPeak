@@ -217,7 +217,10 @@ impl<'a> ArrayTypesSampler<'a> {
                     self.from_binary_array_map(map, BufferContext::Spectrum)
                 }
                 mzdata::spectrum::RefPeakDataLevel::Centroid(peak_set_vec) => {
-                    self.from_peak_type(peak_set_vec.as_slice())
+                    match crate::writer::base::centroid_arrays_beyond_peaks(&s) {
+                        Some(map) => self.from_binary_array_map(map, BufferContext::Spectrum),
+                        None => self.from_peak_type(peak_set_vec.as_slice()),
+                    }
                 }
                 mzdata::spectrum::RefPeakDataLevel::Deconvoluted(peak_set_vec) => {
                     self.from_peak_type(peak_set_vec.as_slice())
@@ -1466,6 +1469,89 @@ mod test {
     use std::io;
 
     #[test_log::test]
+    fn test_chromatogram_time_unit_in_array_index() -> io::Result<()> {
+        use mzdata::spectrum::{ChromatogramDescription, ChromatogramType, DataArray};
+        let make = || {
+            let mut arrays = BinaryArrayMap::new();
+            let mut time = DataArray::from_name_and_type(&ArrayType::TimeArray, BinaryDataArrayType::Float64);
+            time.extend(&[60.0f64, 120.0, 180.0, 240.0]).unwrap();
+            time.unit = Unit::Second;
+            arrays.add(time);
+            let mut values = DataArray::from_name_and_type(&ArrayType::IntensityArray, BinaryDataArrayType::Float64);
+            values.extend(&[10.0f64, 20.0, 30.0, 40.0]).unwrap();
+            arrays.add(values);
+            let descr = ChromatogramDescription {
+                id: "TIC".into(),
+                index: 0,
+                chromatogram_type: ChromatogramType::TotalIonCurrentChromatogram,
+                ..Default::default()
+            };
+            Chromatogram::new(descr, arrays)
+        };
+
+        for chunking in [None, Some(ChunkingStrategy::Delta { chunk_size: 50.0 })] {
+            let mut buf = io::Cursor::new(Vec::<u8>::with_capacity(2usize.pow(16u32)));
+            let builder = MzPeakWriter::<io::Cursor<Vec<u8>>>::builder()
+                .chromatogram_chunked_encoding(chunking.clone())
+                .sample_array_types_from_chromatograms([make()].into_iter());
+            let mut writer = builder.build(&mut buf, true);
+            writer.write_chromatogram(&make())?;
+            writer.finish()?;
+            drop(writer);
+
+            let mut reader = MzPeakReader::from_buf(buf.into_inner().into())?;
+            let chrom = reader.get_chromatogram(0).unwrap();
+            let time = chrom.arrays.get(&ArrayType::TimeArray).unwrap();
+            assert_eq!(time.to_f64().unwrap().to_vec(), vec![60.0, 120.0, 180.0, 240.0], "{chunking:?}");
+            let time_entries: Vec<_> = reader
+                .metadata
+                .chromatogram_array_indices()
+                .iter()
+                .filter(|e| e.array_type == ArrayType::TimeArray)
+                .collect();
+            assert!(!time_entries.is_empty(), "{chunking:?}: no time array in the index");
+            for e in time_entries {
+                assert_eq!(e.unit, Unit::Second, "{chunking:?}: {} ({:?})", e.path, e.buffer_format);
+            }
+        }
+        Ok(())
+    }
+
+    #[test_log::test]
+    fn test_isolation_window_target_only_round_trip() -> io::Result<()> {
+        let mut reader = mzdata::MZReader::open_path("small.mzML")?;
+        let mut buf = io::Cursor::new(Vec::<u8>::with_capacity(2usize.pow(16u32)));
+        let builder = MzPeakWriter::<io::Cursor<Vec<u8>>>::builder()
+            .sample_array_types_from_spectrum_source(&mut reader);
+        let mut writer = builder.build(&mut buf, true);
+        let mut n_windows = 0;
+        writer.write_all_owned(reader.iter().map(|mut s| {
+            // The source gives only the target m/z, no bounds
+            if let Some(prec) = s.precursor_mut() {
+                prec.isolation_window.lower_bound = 0.0;
+                prec.isolation_window.upper_bound = 0.0;
+                prec.isolation_window.flags = mzdata::spectrum::IsolationWindowState::Explicit;
+                n_windows += 1;
+            }
+            s
+        }))?;
+        writer.finish()?;
+        drop(writer);
+        assert!(n_windows > 0);
+
+        let mut reader = MzPeakReader::from_buf(buf.into_inner().into())?;
+        for i in 0..reader.len() {
+            if let Some(prec) = reader.get_spectrum(i).unwrap().precursor() {
+                let w = &prec.isolation_window;
+                assert!(w.target > 0.0);
+                assert_eq!(w.lower_bound, 0.0, "spectrum {i}: lower bound invented as {}", w.lower_bound);
+                assert_eq!(w.upper_bound, 0.0, "spectrum {i}: upper bound invented as {}", w.upper_bound);
+            }
+        }
+        Ok(())
+    }
+
+    #[test_log::test]
     fn test_array_sampling_with_transforms() -> io::Result<()> {
         let mut reader = mzdata::MZReader::open_path("small.mzML")?;
 
@@ -1693,6 +1779,71 @@ mod test {
         assert!(chk.is_some());
         assert!(failed_entry.checksum.is_none());
         assert_eq!(failed_entry.name, "example.config");
+        Ok(())
+    }
+
+    /// A centroid spectrum carrying an ion mobility array, with its peak list built eagerly from
+    /// the arrays the way the mzML reader does, must keep the ion mobility array on write.
+    #[test_log::test]
+    fn test_centroid_ion_mobility_arrays_kept() -> io::Result<()> {
+        use mzdata::io::MemorySpectrumSource;
+        use mzdata::spectrum::{DataArray, MultiLayerSpectrum, SignalContinuity};
+
+        let make = |i: usize| {
+            // Frame order: grouped by ion mobility, so m/z is not sorted overall
+            let mzs: Vec<f64> = vec![300.0, 500.0, 200.0, 400.0];
+            let ints: Vec<f32> = vec![10.0, 20.0, 30.0, 40.0];
+            let ims: Vec<f64> = vec![0.8, 0.8, 1.1, 1.1];
+            let mut arrays = BinaryArrayMap::default();
+            for (t, dt) in [
+                (ArrayType::MZArray, BinaryDataArrayType::Float64),
+                (ArrayType::IntensityArray, BinaryDataArrayType::Float32),
+                (ArrayType::MeanInverseReducedIonMobilityArray, BinaryDataArrayType::Float64),
+            ] {
+                let mut a = DataArray::from_name_and_type(&t, dt);
+                match t {
+                    ArrayType::MZArray => a.extend(&mzs).unwrap(),
+                    ArrayType::IntensityArray => a.extend(&ints).unwrap(),
+                    _ => a.extend(&ims).unwrap(),
+                }
+                arrays.add(a);
+            }
+            let mut s = MultiLayerSpectrum::<CentroidPeak, DeconvolutedPeak>::default();
+            s.description.id = format!("scan={i}");
+            s.description.index = i;
+            s.description.signal_continuity = SignalContinuity::Centroid;
+            s.arrays = Some(arrays);
+            s.try_build_peaks().unwrap();
+            assert!(s.peaks.is_some());
+            s
+        };
+        let mut source: MemorySpectrumSource = MemorySpectrumSource::new((0..2).map(make).collect());
+
+        let mut buf = io::Cursor::new(Vec::<u8>::with_capacity(2usize.pow(16u32)));
+        let builder = MzPeakWriter::<io::Cursor<Vec<u8>>>::builder()
+            .sample_array_types_for_peaks_from_spectrum_source(&mut source);
+        let mut writer = builder.build(&mut buf, true);
+        writer.write_all_owned(source.iter())?;
+        writer.finish()?;
+        drop(writer);
+
+        let mut new_reader = MzPeakReader::from_buf(buf.into_inner().into())?;
+        let peaks_entry = new_reader
+            .file_index()
+            .iter()
+            .find(|e| e.entity_type == EntityType::Spectrum && e.data_kind == DataKind::Peaks)
+            .cloned()
+            .expect("peak file written");
+        let mut n_im = 0;
+        for batch in new_reader.open_parquet(&peaks_entry.name)?.build()? {
+            let batch = batch.unwrap();
+            let point = batch.column(0).as_struct();
+            let im = point
+                .column_by_name("mean_inverse_reduced_ion_mobility")
+                .expect("ion mobility column in peak file");
+            n_im += im.len() - im.null_count();
+        }
+        assert_eq!(n_im, 8);
         Ok(())
     }
 
