@@ -1379,17 +1379,19 @@ impl StructVisitor<mzdata::spectrum::IsolationWindow> for IsolationWindowBuilder
             mzdata::spectrum::IsolationWindowState::Complete
             | mzdata::spectrum::IsolationWindowState::Explicit => {
                 self.target.append_value(item.target);
+                // A bound of 0.0 was not given in the source; an offset of 0.0 would turn it into
+                // a zero-width window on read, so leave the offset null instead
                 if item.lower_bound != 0.0 {
                     self.lower_bound
                         .append_value(item.target - item.lower_bound);
                 } else {
-                    self.lower_bound.append_value(0.0);
+                    self.lower_bound.append_null();
                 }
                 if item.upper_bound != 0.0 {
                     self.upper_bound
                         .append_value(item.upper_bound - item.target);
                 } else {
-                    self.upper_bound.append_value(0.0);
+                    self.upper_bound.append_null();
                 }
             }
         }

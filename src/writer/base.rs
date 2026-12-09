@@ -384,6 +384,22 @@ pub(crate) fn is_data_array_sorted(array: &DataArray) -> Result<bool, ArrayRetri
     })
 }
 
+/// The raw arrays of a centroid spectrum, when they carry arrays a centroid peak cannot hold
+/// (e.g. ion mobility). Readers may build a peak list from these arrays eagerly; writing that
+/// peak list instead of the arrays would drop the extra arrays.
+pub(crate) fn centroid_arrays_beyond_peaks<'a, C: CentroidLike, D: DeconvolutedCentroidLike>(
+    spectrum: &'a impl SpectrumLike<C, D>,
+) -> Option<&'a BinaryArrayMap> {
+    if spectrum.signal_continuity() == SignalContinuity::Profile {
+        return None;
+    }
+    spectrum.raw_arrays().filter(|arrays| {
+        arrays
+            .iter()
+            .any(|(k, _)| !matches!(k, ArrayType::MZArray | ArrayType::IntensityArray))
+    })
+}
+
 pub trait AbstractMzPeakWriter {
     fn controlled_vocabularies(&self) -> &[ControlledVocabularyEntry];
     fn controlled_vocabularies_mut(&mut self) -> &mut Vec<ControlledVocabularyEntry>;
@@ -1053,10 +1069,17 @@ pub trait AbstractMzPeakWriter {
                         }
                     }
                 }
-                mzdata::spectrum::RefPeakDataLevel::Centroid(_) => self
-                    .get_or_create_spectrum_peak_writer()?
-                    .write_peaks(spectrum_index, spectrum_time, peaks)?
-                    .into(),
+                mzdata::spectrum::RefPeakDataLevel::Centroid(_) => {
+                    let writer = self.get_or_create_spectrum_peak_writer()?;
+                    match centroid_arrays_beyond_peaks(spectrum) {
+                        Some(arrays) => writer.write_peaks(
+                            spectrum_index,
+                            spectrum_time,
+                            RefPeakDataLevel::<CI, DI>::RawData(arrays),
+                        )?,
+                        None => writer.write_peaks(spectrum_index, spectrum_time, peaks)?,
+                    }
+                }
                 mzdata::spectrum::RefPeakDataLevel::Deconvoluted(_) => self
                     .get_or_create_spectrum_peak_writer()?
                     .write_peaks(spectrum_index, spectrum_time, peaks)?

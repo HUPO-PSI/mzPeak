@@ -1464,6 +1464,13 @@ impl ArrowArrayChunk {
 
         let mut auxiliary_arrays = Vec::new();
 
+        // Label the main axis with the unit of the data, as the point layout does,
+        // rather than the context's default (e.g. minutes for chromatogram time)
+        let main_axis = match arrays.get(&main_axis.array_type) {
+            Some(arr) if arr.unit != mzdata::params::Unit::Unknown => main_axis.with_unit(arr.unit),
+            _ => main_axis,
+        };
+
         let main_axis = overrides
             .map(&main_axis)
             .with_format(BufferFormat::Chunk)
