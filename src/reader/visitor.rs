@@ -1235,7 +1235,10 @@ impl<'a> MzPrecursorVisitor<'a> {
     fn visit_isolation_window(&mut self, spec_arr: &StructArray, index: usize) {
         let root = spec_arr.column(index).as_struct();
         let _m = MetadataMapping::default();
-        let isolation_window_map = self.metadata_map().member("isolation_window").unwrap_or(&_m);
+        let isolation_window_map = self
+            .metadata_map()
+            .member("isolation_window")
+            .unwrap_or(&_m);
         // Find the isolation target column first, everything else is relative to it
         for (field, arr) in root.fields().iter().zip(root.columns()) {
             if let Some(col) = isolation_window_map.traverse::<&str>(&[], field.name().as_str()) {
@@ -1883,7 +1886,11 @@ impl AuxiliaryArrayVisitor {
         let arr = arr.as_list::<i64>();
         for (i, item) in arr.iter().enumerate() {
             if let Some(item) = item {
-                self.0[i].data = item.as_primitive::<UInt8Type>().values().to_vec();
+                let c = self.0[i].compression;
+                self.0[i].set_data(
+                    item.as_primitive::<UInt8Type>().values().to_vec(),
+                    c,
+                ).unwrap();
             }
         }
     }
@@ -1966,10 +1973,12 @@ impl AuxiliaryArrayVisitor {
         let n = arrays.len();
         self.0.resize(n, Default::default());
         let column_names = arrays.column_names();
+        let mut data_index = None;
         for (index, col_name) in column_names.iter().enumerate() {
             match *col_name {
                 "data" => {
-                    self.visit_data(index, arrays);
+                    // self.visit_data(index, arrays);
+                    data_index = Some(index);
                 }
                 "name" => {
                     self.visit_name(index, arrays);
@@ -1993,7 +2002,10 @@ impl AuxiliaryArrayVisitor {
                 _ => {}
             }
         }
-
+        match data_index {
+            Some(index) => self.visit_data(index, arrays),
+            None => panic!("Expected a `data` column containing array data"),
+        }
         self.0
     }
 }

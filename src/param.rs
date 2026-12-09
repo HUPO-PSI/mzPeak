@@ -9,13 +9,13 @@ use arrow::array::{
     ArrayBuilder, ArrayRef, BinaryBuilder, BooleanBuilder, Float32Builder, Float64Builder,
     Int32Builder, Int64Builder,
 };
-use chrono::{DateTime, FixedOffset};
+use jiff::Timestamp;
 use mzdata::params::{ParamDescribed, ParamLike, Unit};
 use parquet::{
-    arrow::{arrow_reader::ArrowReaderBuilder, ProjectionMask},
+    arrow::{ProjectionMask, arrow_reader::ArrowReaderBuilder},
     file::metadata::ParquetMetaData,
 };
-use serde::{ser::SerializeSeq, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, ser::SerializeSeq};
 
 /// A list of ion mobility point measures for scans
 pub const ION_MOBILITY_SCAN_TERMS: [mzdata::params::CURIE; 4] = [
@@ -199,8 +199,8 @@ pub struct MetaParam {
     #[serde(
         serialize_with = "opt_curie_serialize",
         deserialize_with = "opt_curie_deserialize",
-        skip_serializing_if="Option::is_none",
-        default,
+        skip_serializing_if = "Option::is_none",
+        default
     )]
     pub accession: Option<CURIE>,
     #[serde(default)]
@@ -208,8 +208,8 @@ pub struct MetaParam {
     #[serde(
         serialize_with = "opt_curie_serialize",
         deserialize_with = "opt_curie_deserialize",
-        skip_serializing_if="Option::is_none",
-        default,
+        skip_serializing_if = "Option::is_none",
+        default
     )]
     pub unit: Option<CURIE>,
 }
@@ -337,6 +337,7 @@ impl From<mzdata::params::ControlledVocabulary> for ControlledVocabularyEntry {
                 Some("1.1.0"),
             ),
             mzdata::params::ControlledVocabulary::Unknown => todo!(),
+            _ => panic!("{value:?}"),
         }
     }
 }
@@ -493,8 +494,14 @@ impl From<&mzdata::meta::ScanSettings> for ScanSettings {
             source_file_refs: value.source_file_refs.clone(),
             targets: value
                 .targets
-                .iter().enumerate()
-                .map(|(i, v)| Target::new(i.to_string(), v.iter().map(MetaParam::from).collect()))
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    Target::new(
+                        i.to_string(),
+                        v.params().iter().map(MetaParam::from).collect(),
+                    )
+                })
                 .collect(),
             parameters: value.params.iter().map(MetaParam::from).collect(),
         }
@@ -514,7 +521,12 @@ impl From<ScanSettings> for mzdata::meta::ScanSettings {
             value
                 .targets
                 .into_iter()
-                .map(|v| v.parameters.into_iter().map(mzdata::Param::from).collect())
+                .map(|v| {
+                    mzdata::meta::Target::new(
+                        Some(v.id),
+                        v.parameters.into_iter().map(mzdata::Param::from).collect(),
+                    )
+                })
                 .collect(),
         )
     }
@@ -537,7 +549,10 @@ impl Contact {
 
     pub fn name(&self) -> Option<&str> {
         const TARGET: Option<mzdata::params::CURIE> = Some(curie!(MS:1000586));
-        self.parameters.iter().find(|v| v.accession == TARGET).and_then(|v| v.value.as_str())
+        self.parameters
+            .iter()
+            .find(|v| v.accession == TARGET)
+            .and_then(|v| v.value.as_str())
     }
 }
 
@@ -741,7 +756,7 @@ pub struct InstrumentConfiguration {
     /// A unique identifier translated to an ordinal identifying this configuration
     pub id: u32,
     /// A reference to the scan settings that governed this configuration, if any.
-    pub scan_settings_id: Option<String>
+    pub scan_settings_id: Option<String>,
 }
 
 impl InstrumentConfiguration {
@@ -759,6 +774,8 @@ impl From<InstrumentConfiguration> for mzdata::meta::InstrumentConfiguration {
             params: value.parameters.into_iter().map(|v| v.into()).collect(),
             software_reference: value.software_id,
             id: value.id,
+            scan_settings_reference: value.scan_settings_id,
+            name: None,
         }
     }
 }
@@ -770,7 +787,7 @@ impl From<&mzdata::meta::InstrumentConfiguration> for InstrumentConfiguration {
             parameters: value.iter_params().cloned().map(MetaParam::from).collect(),
             software_id: value.software_reference.clone(),
             id: value.id,
-            scan_settings_id: None
+            scan_settings_id: None,
         };
         this.renumber_components();
         this
@@ -822,7 +839,7 @@ pub struct MassSpectrometryRun {
     /// source.
     pub default_source_file_id: Option<String>,
     /// The date and time acquisition began.
-    pub start_time: Option<DateTime<FixedOffset>>,
+    pub start_time: Option<Timestamp>,
     pub parameters: Vec<MetaParam>,
 }
 
@@ -832,7 +849,7 @@ impl MassSpectrometryRun {
         default_data_processing_id: Option<String>,
         default_instrument_configuration_id: Option<u32>,
         default_source_file_id: Option<String>,
-        start_time: Option<DateTime<FixedOffset>>,
+        start_time: Option<Timestamp>,
         parameters: Vec<MetaParam>,
     ) -> Self {
         Self {

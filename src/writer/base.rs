@@ -1,7 +1,6 @@
 use std::{collections::HashMap, fs, io, sync::Arc};
 
 use arrow::{
-    array::Array,
     datatypes::{Schema, SchemaRef},
 };
 use mzdata::{
@@ -1198,15 +1197,12 @@ pub trait AbstractMzPeakWriter {
 
         let mut sorted = Vec::new();
         for (i, c) in parquet_schema.columns().iter().enumerate() {
-            match c.path().string().as_ref() {
-                x if x == index_path => {
-                    sorted.push(SortingColumn {
-                        column_idx: i as i32,
-                        descending: false,
-                        nulls_first: false,
-                    });
-                }
-                _ => {}
+            if index_path == c.path().string() {
+                sorted.push(SortingColumn {
+                    column_idx: i as i32,
+                    descending: false,
+                    nulls_first: false,
+                });
             }
         }
 
@@ -1319,15 +1315,12 @@ pub trait AbstractMzPeakWriter {
 
         let mut sorted = Vec::new();
         for (i, c) in parquet_schema.columns().iter().enumerate() {
-            match c.path().string().as_ref() {
-                x if x == index_path => {
-                    sorted.push(SortingColumn {
-                        column_idx: i as i32,
-                        descending: false,
-                        nulls_first: false,
-                    });
-                }
-                _ => {}
+            if index_path == c.path().string() {
+                sorted.push(SortingColumn {
+                    column_idx: i as i32,
+                    descending: false,
+                    nulls_first: false,
+                });
             }
         }
 

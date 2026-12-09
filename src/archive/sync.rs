@@ -727,7 +727,10 @@ fn zip_archive_to_config<R: io::Read + io::Seek>(
 ) -> io::Result<(R, Vec<String>, Config, Option<FileIndex>)> {
     let mut arch = ZipArchive::new(archive_file)?;
     let offset = arch.offset();
-    let file_names: Vec<String> = arch.file_names().map(|s| s.to_string()).collect();
+    let file_names: Vec<String> = arch.file_names().map(|s| match s {
+        Ok(s) => s.to_string(),
+        Err(e) => e.to_string()
+    }).collect();
     let index: Option<FileIndex> = if let Some(i) = file_names
         .iter()
         .position(|s| s == FileIndex::index_file_name())
@@ -759,7 +762,7 @@ fn zip_archive_open_entry(
             ));
         }
     }
-    let start_offset = handle.data_start();
+    let start_offset = handle.data_start().expect("The start of the data stream is required");
     let length = handle.size();
     drop(handle);
     let handle = archive.into_inner();
@@ -782,7 +785,7 @@ fn zip_archive_open_entry_bytes(
             ));
         }
     }
-    let start_offset = header.data_start();
+    let start_offset = header.data_start().expect("data start offset expected");
     let length = header.size();
     drop(header);
     let chunk = handle.slice(start_offset as usize..(start_offset + length) as usize);

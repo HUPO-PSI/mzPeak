@@ -25,7 +25,7 @@ pub use crate::buffer_descriptors::{
 };
 
 pub fn ascii_array(data_array: &DataArray) -> LargeBinaryArray {
-    let tokens = data_array.data.split(|s| *s == b'\0');
+    let tokens = data_array.data().split(|s| *s == b'\0');
     let ba = LargeBinaryArray::from_iter_values(tokens);
     ba
 }
@@ -35,7 +35,7 @@ pub fn data_array_to_arrow_array(
     data_array: &DataArray,
 ) -> Result<ArrayRef, ArrayRetrievalError> {
     let array: ArrayRef = match buffer_name.dtype {
-        BinaryDataArrayType::Unknown => Arc::new(UInt8Array::from(data_array.data.clone())),
+        BinaryDataArrayType::Unknown => Arc::new(UInt8Array::from(data_array.data().to_vec())),
         BinaryDataArrayType::Float64 => Arc::new(Float64Array::from(data_array.to_f64()?.to_vec())),
         BinaryDataArrayType::Float32 => Arc::new(Float32Array::from(data_array.to_f32()?.to_vec())),
         BinaryDataArrayType::Int64 => Arc::new(Int64Array::from(data_array.to_i64()?.to_vec())),

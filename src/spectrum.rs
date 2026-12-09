@@ -100,7 +100,7 @@ impl AuxiliaryArray {
         let mut source = source.clone();
         source.decode_and_store()?;
         let items = source.data_len()?;
-        let data = source.data;
+        let data = source.data().to_vec();
 
         let compression = BinaryCompressionType::NoCompression
             .as_param()

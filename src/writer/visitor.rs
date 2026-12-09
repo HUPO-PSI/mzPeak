@@ -671,7 +671,7 @@ impl From<CustomBuilderFromParameter> for CustomBuilderFromParameterDerived {
             children_to_match = cv
                 .children_of_recursive(term.curie())
                 .into_iter()
-                .map(|v| v.0)
+                .map(|v| v)
                 .collect();
         }
         Self {
