@@ -185,12 +185,12 @@ impl SpectrumEntry {
             MetadataColumn::new(
                 "lowest observed ion mobility".into(),
                 vec![SPECTRUM.into(), "lowest_observed_ion_mobility".into()],
-                Some(curie!(MS:1003439)),
+                Some(curie!(MS:1003437)),
             ),
             MetadataColumn::new(
                 "highest observed ion mobility".into(),
                 vec![SPECTRUM.into(), "highest_observed_ion_mobility".into()],
-                Some(curie!(MS:1003440)),
+                Some(curie!(MS:1003438)),
             ),
             metacol!(
                 "number of data points",
