@@ -960,9 +960,12 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
         """
         Read a spectrum by its ``index`` or ``id`` attribute.
 
-        If a list is provided, each of those spectra will be
-        retrieved. If a :class:`slice` is provided, the consecutive
+        If a list (or other iterable) is provided, each of those spectra will be
+        retrieved, in the order given. If a :class:`slice` is provided, the consecutive
         spectra will be returned.
+
+        Passing many indices at once is much faster than reading them one by one,
+        because each row group of the signal data is decoded only once.
 
         Parameters
         ----------
@@ -977,39 +980,12 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
         if isinstance(index, (int, str)):
             spec = self.spectrum_metadata[index]
             index = spec["index"]
-            dp = self.spectrum_metadata.data_point_count(index)
-            pk = self.spectrum_metadata.peak_count(index)
-            data = None
-            mode = None
-            if self.prefer_peaks:
-                if not pd.isna(pk) and pk > 0 and self.spectrum_peak_data is not None:
-                    data = self.spectrum_peak_data[index]
-                    mode = DataKind.Peaks
-                elif not pd.isna(dp) and dp > 0 and self.spectrum_data is not None:
-                    data = self.spectrum_data[index]
-                    mode = DataKind.DataArrays
-            else:
-                if not pd.isna(dp) and dp > 0 and self.spectrum_data is not None:
-                    data = self.spectrum_data[index]
-                    mode = DataKind.DataArrays
-                elif not pd.isna(pk) and pk > 0 and self.spectrum_peak_data is not None:
-                    data = self.spectrum_peak_data[index]
-                    mode = DataKind.Peaks
-            if not data:
-                if self.prefer_peaks and self.spectrum_peak_data:
-                    data = self.spectrum_peak_data._empty_array_map()
-                    mode = DataKind.Peaks
-                else:
-                    data = self.spectrum_data._empty_array_map()
-                    mode = DataKind.DataArrays
-            if data:
-                spec.update(data)
-            spec["data_kind"] = mode
+            store, mode = self._select_spectrum_store(index)
+            data = store[index] if store is not None else None
+            self._attach_spectrum_data(spec, data, mode)
 
         elif isinstance(index, Iterable):
-            if not index:
-                return []
-            spec = [self.read_spectrum(i) for i in index]
+            spec = self._read_spectrum_list(list(index))
         elif isinstance(index, slice):
             start = index.start or 0
             end = index.stop or len(self)
@@ -1025,6 +1001,65 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
             else:
                 spec = self.read_spectrum(range(start, end, step))
         return spec
+
+    def _select_spectrum_store(
+        self, index: int
+    ) -> tuple[MzPeakArrayDataReader | None, DataKind | None]:
+        """Choose which data file holds the signal of spectrum ``index``, if any."""
+        dp = self.spectrum_metadata.data_point_count(index)
+        pk = self.spectrum_metadata.peak_count(index)
+        peaks = (pk, self.spectrum_peak_data, DataKind.Peaks)
+        arrays = (dp, self.spectrum_data, DataKind.DataArrays)
+        for count, store, mode in (peaks, arrays) if self.prefer_peaks else (arrays, peaks):
+            if not pd.isna(count) and count > 0 and store is not None:
+                return store, mode
+        return None, None
+
+    def _attach_spectrum_data(
+        self, spec: _SpectrumType, data: _SpectrumArrays | None, mode: DataKind | None
+    ):
+        """Add the signal arrays, or empty ones, to the metadata of one spectrum."""
+        if not data:
+            if self.prefer_peaks and self.spectrum_peak_data:
+                data = self.spectrum_peak_data._empty_array_map()
+                mode = DataKind.Peaks
+            else:
+                data = self.spectrum_data._empty_array_map()
+                mode = DataKind.DataArrays
+        if data:
+            spec.update(data)
+        spec["data_kind"] = mode
+
+    def _read_spectrum_list(self, keys: list[int | str]) -> list[_SpectrumType]:
+        """Read several spectra, decoding each row group of the signal data only once."""
+        if not all(isinstance(key, (int, str, np.integer)) for key in keys):
+            # Nested lists, slices and the like are resolved one element at a time
+            return [self.read_spectrum(key) for key in keys]
+        # NumPy integers, e.g. from an index array, would otherwise leak into the results
+        keys = [int(key) if isinstance(key, np.integer) else key for key in keys]
+        specs = [self.spectrum_metadata[key] for key in keys]
+        selected = [self._select_spectrum_store(spec["index"]) for spec in specs]
+
+        wanted: dict[DataKind, tuple[MzPeakArrayDataReader, list[int]]] = {}
+        for spec, (store, mode) in zip(specs, selected):
+            if store is not None:
+                wanted.setdefault(mode, (store, []))[1].append(spec["index"])
+        signal = {
+            mode: store._read_data_for_indices(indices)
+            for mode, (store, indices) in wanted.items()
+        }
+
+        seen = set()
+        for spec, (store, mode) in zip(specs, selected):
+            data = None
+            if store is not None:
+                data = signal[mode][spec["index"]]
+                # A repeated key must not share arrays with its first occurrence
+                if spec["index"] in seen:
+                    data = {name: values.copy() for name, values in data.items()}
+                seen.add(spec["index"])
+            self._attach_spectrum_data(spec, data, mode)
+        return specs
 
     def __iter__(self) -> MzPeakFileIter:
         return MzPeakFileIter.from_archive_spectra(self)
