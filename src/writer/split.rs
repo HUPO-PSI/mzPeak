@@ -25,7 +25,7 @@ use crate::{
         AbstractMzPeakWriter, ArrayBufferWriter, ArrayBufferWriterVariants, ArrayBuffersBuilder,
         ChromatogramBuilder, MiniPeakWriterType, SpectrumBuilder, VisitorBase,
         WavelengthSpectrumBuilder, WriteBatchConfig, base::GenericDataArrayWriter,
-        builder::SpectrumFieldVisitors, implement_mz_metadata,
+        builder::SpectrumFieldVisitors,
     },
 };
 
@@ -332,8 +332,6 @@ impl<C: CentroidLike + ToMzPeakDataSeries, D: DeconvolutedCentroidLike + ToMzPea
         this
     }
 
-    implement_mz_metadata!();
-
     fn add_spectrum_array_index(&mut self) {
         let spectrum_array_index: ArrayIndex = self.spectrum_buffers.as_array_index();
         self.spectrum_data_writer
@@ -402,7 +400,6 @@ impl<C: CentroidLike + ToMzPeakDataSeries, D: DeconvolutedCentroidLike + ToMzPea
     ) -> Result<parquet::file::metadata::ParquetMetaData, parquet::errors::ParquetError> {
         self.flush_spectrum_data_arrays()?;
         self.flush_spectrum_metadata_records()?;
-        self.append_metadata();
         self.append_key_value_metadata("spectrum_count", Some(self.spectrum_counter().to_string()));
         self.append_key_value_metadata(
             "spectrum_data_point_count",

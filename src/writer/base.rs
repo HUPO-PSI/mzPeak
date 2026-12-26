@@ -1,8 +1,6 @@
 use std::{collections::HashMap, fs, io, sync::Arc};
 
-use arrow::{
-    datatypes::{Schema, SchemaRef},
-};
+use arrow::datatypes::{Schema, SchemaRef};
 use mzdata::{
     meta::FileMetadataConfig,
     prelude::*,
@@ -12,9 +10,14 @@ use mzdata::{
     },
 };
 use parquet::{
-    arrow::{ArrowSchemaConverter, ArrowWriter, arrow_writer::ArrowWriterOptions}, basic::{Compression, Encoding, ZstdLevel}, encryption::encrypt::FileEncryptionProperties, file::{
-        metadata::SortingColumn, properties::{
-            DEFAULT_DICTIONARY_PAGE_SIZE_LIMIT, DEFAULT_MAX_ROW_GROUP_SIZE, EnabledStatistics, WriterProperties, WriterVersion,
+    arrow::{ArrowSchemaConverter, ArrowWriter, arrow_writer::ArrowWriterOptions},
+    basic::{Compression, Encoding, ZstdLevel},
+    encryption::encrypt::FileEncryptionProperties,
+    file::{
+        metadata::SortingColumn,
+        properties::{
+            DEFAULT_DICTIONARY_PAGE_SIZE_LIMIT, DEFAULT_MAX_ROW_GROUP_SIZE, EnabledStatistics,
+            WriterProperties, WriterVersion,
         },
     },
 };
@@ -37,90 +40,6 @@ use crate::{
         MiniPeakWriterType, SpectrumBuilder, WavelengthSpectrumBuilder, WriteBatchConfig,
     },
 };
-
-macro_rules! implement_mz_metadata {
-    () => {
-        pub(crate) fn append_metadata(&mut self) {
-            self.append_key_value_metadata(
-                "file_description".to_string(),
-                Some(
-                    serde_json::to_string_pretty(&$crate::param::FileDescription::from(
-                        self.mz_metadata.file_description(),
-                    ))
-                    .unwrap(),
-                ),
-            );
-            let tmp: Vec<_> = self
-                .mz_metadata
-                .instrument_configurations()
-                .values()
-                .map(|v| $crate::param::InstrumentConfiguration::from(v))
-                .collect();
-            self.append_key_value_metadata(
-                "instrument_configuration_list".to_string(),
-                Some(serde_json::to_string_pretty(&tmp).unwrap()),
-            );
-
-            let tmp: Vec<_> = self
-                .mz_metadata
-                .data_processings()
-                .iter()
-                .map(|v| $crate::param::DataProcessing::from(v))
-                .collect();
-            self.append_key_value_metadata(
-                "data_processing_method_list".to_string(),
-                Some(serde_json::to_string_pretty(&tmp).unwrap()),
-            );
-
-            let tmp: Vec<_> = self
-                .mz_metadata
-                .softwares()
-                .iter()
-                .map(|v| $crate::param::Software::from(v))
-                .collect();
-            self.append_key_value_metadata(
-                "software_list".to_string(),
-                Some(serde_json::to_string_pretty(&tmp).unwrap()),
-            );
-
-            let tmp: Vec<_> = self
-                .mz_metadata
-                .samples()
-                .iter()
-                .map(|v| $crate::param::Sample::from(v))
-                .collect();
-
-            self.append_key_value_metadata(
-                "sample_list".to_string(),
-                Some(serde_json::to_string_pretty(&tmp).unwrap()),
-            );
-
-            let tmp: Vec<_> = self
-                .mz_metadata
-                .scan_settings()
-                .map(|vs| {
-                    vs.iter()
-                        .map(|v| $crate::param::ScanSettings::from(v))
-                        .collect()
-                })
-                .unwrap_or_default();
-            self.append_key_value_metadata(
-                "scan_settings_list".to_string(),
-                Some(serde_json::to_string_pretty(&tmp).unwrap()),
-            );
-
-            self.append_key_value_metadata(
-                "run".to_string(),
-                Some(
-                    serde_json::to_string_pretty(&$crate::param::MassSpectrometryRun::from(self.mz_metadata.run_description().unwrap()))
-                        .unwrap(),
-                ),
-            );
-        }
-    };
-}
-
-pub(crate) use implement_mz_metadata;
 
 #[derive(Default)]
 pub struct EntryMetadataDerivedFromData {
@@ -163,7 +82,10 @@ pub struct GenericDataArrayWriter {
 
 impl GenericDataArrayWriter {
     pub fn new(data_buffers: ArrayBufferWriterVariants, config: WriteBatchConfig) -> Self {
-        Self { data_buffers, config }
+        Self {
+            data_buffers,
+            config,
+        }
     }
 
     /// Fit an [`MZDeltaModel`] instance on the provided (sparse) spectrum signal, and return the parameter
@@ -351,7 +273,10 @@ impl GenericDataArrayWriter {
         writer: &mut ArrowWriter<W>,
     ) -> io::Result<()> {
         let use_chunks = self.use_chunked_encoding().is_some();
-        let nb_rows = self.config.row_group_size.unwrap_or(DEFAULT_MAX_ROW_GROUP_SIZE);
+        let nb_rows = self
+            .config
+            .row_group_size
+            .unwrap_or(DEFAULT_MAX_ROW_GROUP_SIZE);
         for batch in self.data_buffers.drain() {
             if writer.in_progress_rows() + batch.num_rows() > nb_rows {
                 log::debug!(
@@ -387,16 +312,27 @@ pub(crate) fn is_data_array_sorted(array: &DataArray) -> Result<bool, ArrayRetri
 /// The raw arrays of a centroid spectrum, when they carry arrays a centroid peak cannot hold
 /// (e.g. ion mobility). Readers may build a peak list from these arrays eagerly; writing that
 /// peak list instead of the arrays would drop the extra arrays.
-pub(crate) fn centroid_arrays_beyond_peaks<'a, C: CentroidLike, D: DeconvolutedCentroidLike>(
+pub(crate) fn centroid_arrays_beyond_peaks<'a, C: CentroidLike + ToMzPeakDataSeries + 'a, D: DeconvolutedCentroidLike + ToMzPeakDataSeries + 'a>(
     spectrum: &'a impl SpectrumLike<C, D>,
 ) -> Option<&'a BinaryArrayMap> {
     if spectrum.signal_continuity() == SignalContinuity::Profile {
         return None;
     }
+    let arrays_covered = match spectrum.peaks() {
+        RefPeakDataLevel::Missing => return None,
+        RefPeakDataLevel::RawData(binary_array_map) => return Some(binary_array_map),
+        RefPeakDataLevel::Centroid(peak_set_vec) => {
+            peak_set_vec.first().and_then(|p| p.arrays_included()).unwrap_or_default()
+        },
+        RefPeakDataLevel::Deconvoluted(peak_set_vec) => {
+            peak_set_vec.first().and_then(|p| p.arrays_included()).unwrap_or_default()
+        },
+    };
+
     spectrum.raw_arrays().filter(|arrays| {
         arrays
             .iter()
-            .any(|(k, _)| !matches!(k, ArrayType::MZArray | ArrayType::IntensityArray))
+            .any(|(k, _)| !arrays_covered.contains(k))
     })
 }
 
@@ -469,7 +405,11 @@ pub trait AbstractMzPeakWriter {
         self.add_index_metadata(SCAN_SETTINGS_LIST_KEY, &tmp)?;
 
         // We always build the run data structure
-        let tmp = self.mz_metadata().run_description().map(crate::param::MassSpectrometryRun::from).unwrap();
+        let tmp = self
+            .mz_metadata()
+            .run_description()
+            .map(crate::param::MassSpectrometryRun::from)
+            .unwrap();
         self.add_index_metadata(MS_RUN_KEY, &tmp)?;
 
         self.add_index_metadata(CV_LIST_KEY, &self.controlled_vocabularies().to_vec())?;
@@ -920,7 +860,10 @@ pub trait AbstractMzPeakWriter {
     fn configure_spectrum_grids_from<
         CI: ToMzPeakDataSeries + CentroidLike,
         DI: ToMzPeakDataSeries + DeconvolutedCentroidLike,
-    >(&mut self, spectrum: &impl SpectrumLike<CI, DI>) {
+    >(
+        &mut self,
+        spectrum: &impl SpectrumLike<CI, DI>,
+    ) {
         if self.spectrum_data_buffer_mut().grid_policies().is_some()
             || self
                 .get_or_create_spectrum_peak_writer()
@@ -1144,7 +1087,7 @@ pub trait AbstractMzPeakWriter {
             peak_writer,
             peak_buffer,
             buffer_size,
-            write_batch_config
+            write_batch_config,
         ))
     }
 
@@ -1251,14 +1194,16 @@ pub trait AbstractMzPeakWriter {
                 )
             {
                 log::debug!("{}: shuffling", c.path());
-                data_props =
-                    data_props.set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT)
-                              .set_column_dictionary_enabled(c.path().clone(), false);
+                data_props = data_props
+                    .set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT)
+                    .set_column_dictionary_enabled(c.path().clone(), false);
             }
-            if colpath.contains("intensity") && matches!(c.physical_type(), parquet::basic::Type::INT32) {
-                data_props =
-                    data_props.set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT)
-                              .set_column_dictionary_enabled(c.path().clone(), false);
+            if colpath.contains("intensity")
+                && matches!(c.physical_type(), parquet::basic::Type::INT32)
+            {
+                data_props = data_props
+                    .set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT)
+                    .set_column_dictionary_enabled(c.path().clone(), false);
             }
             if colpath.contains("_grid") && colpath.contains("indices") {
                 data_props =
@@ -1389,9 +1334,9 @@ pub trait AbstractMzPeakWriter {
                 )
             {
                 log::debug!("{}: shuffling", c.path());
-                data_props =
-                    data_props.set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT)
-                              .set_column_dictionary_enabled(c.path().clone(), false);
+                data_props = data_props
+                    .set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT)
+                    .set_column_dictionary_enabled(c.path().clone(), false);
             }
             if colpath.contains("ion_mobility") {
                 log::debug!(
@@ -1405,23 +1350,25 @@ pub trait AbstractMzPeakWriter {
                 data_props =
                     data_props.set_column_encoding(c.path().clone(), Encoding::DELTA_BINARY_PACKED);
             }
-            if colpath.contains("intensity") && matches!(c.physical_type(), parquet::basic::Type::INT32) {
-                data_props =
-                    data_props.set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT)
-                              .set_column_dictionary_enabled(c.path().clone(), false);
+            if colpath.contains("intensity")
+                && matches!(c.physical_type(), parquet::basic::Type::INT32)
+            {
+                data_props = data_props
+                    .set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT)
+                    .set_column_dictionary_enabled(c.path().clone(), false);
             }
             if colpath.contains("_grid") && colpath.contains("indices") {
-                if colpath.contains("_mz_") || colpath.contains(".mz") && !shuffle_mz {}
-                else {
-                    data_props =
-                        data_props.set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT);
+                if colpath.contains("_mz_") || colpath.contains(".mz") && !shuffle_mz {
+                } else {
+                    data_props = data_props
+                        .set_column_encoding(c.path().clone(), Encoding::BYTE_STREAM_SPLIT);
                     data_props = data_props.set_column_dictionary_enabled(c.path().clone(), false)
                 }
             }
         }
 
         data_props = data_props
-                    .set_dictionary_page_size_limit(DEFAULT_DICTIONARY_PAGE_SIZE_LIMIT * dict_page_mult);
+            .set_dictionary_page_size_limit(DEFAULT_DICTIONARY_PAGE_SIZE_LIMIT * dict_page_mult);
 
         if let Some(encryption_props) = encryption_properties {
             data_props = data_props.with_file_encryption_properties(encryption_props)

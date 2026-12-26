@@ -39,6 +39,9 @@ pub enum DataKind {
     #[serde(rename = "signature")]
     Signature,
 
+    #[serde(rename = "sdrf")]
+    SDRF,
+
     #[serde(rename = "proprietary")]
     Proprietary,
     #[serde(rename = "other")]
@@ -60,6 +63,7 @@ impl FromStr for DataKind {
             "products" => Self::Products,
             "signature" => Self::Signature,
             "proprietary" => Self::Proprietary,
+            "sdrf" => Self::SDRF,
             "other" => Self::Other("other".into()),
             _ => Self::Other(s.to_string()),
         })

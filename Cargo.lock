@@ -1318,9 +1318,9 @@ dependencies = [
 
 [[package]]
 name = "dotnetrawfilereader-sys"
-version = "0.8.7"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6aac6c84d5d2f6a4f80587e6654e861be9af4460f7f5691e68da46d786d3a78d"
+checksum = "eeb93a37fffc854bd80dfb41fd0079f85a1a05d0f409a1f9dd625408f1967b2a"
 dependencies = [
  "include_dir",
  "netcorehost",
@@ -2660,9 +2660,9 @@ dependencies = [
 
 [[package]]
 name = "mzdata"
-version = "0.70.1"
+version = "0.71.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2aeccbc4e4d75ca018e9639d83b761418b0efe061527c5f1189bb5fba3acc5f"
+checksum = "bff35c09de19d960e59638d24722c64e792def6584ab5a4bce98f349b8fa1fe8"
 dependencies = [
  "base64-simd",
  "bitflags 2.13.1",
@@ -2703,9 +2703,9 @@ dependencies = [
 
 [[package]]
 name = "mzdata-bindata"
-version = "0.70.1"
+version = "0.71.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d694a9adb464fa88573a0b7785df90643968e36d4bdc3dfd3846ecc51777c09"
+checksum = "a77ae8f07c5c9363d8a5d5c33946a3f845a9b1e7d9190ab90635397950f69f4a"
 dependencies = [
  "base64-simd",
  "bytemuck",
@@ -2726,9 +2726,9 @@ dependencies = [
 
 [[package]]
 name = "mzdata-meta"
-version = "0.70.1"
+version = "0.71.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b17422ef37b53553aa5750be922e2aa7018408e473fa46eebaec3e210e38461c"
+checksum = "b8fcba5ba856f2f4abe2eb7d977da6ca401eebc974aeebc32e13a41c7b3974a3"
 dependencies = [
  "bitflags 2.13.1",
  "jiff 1.1.0",
@@ -2745,9 +2745,9 @@ dependencies = [
 
 [[package]]
 name = "mzdata-param"
-version = "0.70.1"
+version = "0.71.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92c1b81b75109286b396a140c346b62127811e39cd1e2b277e7f32d0a508b40c"
+checksum = "6371bfcb37b059c4be17460acf806474677b5588a7478ce48017602235236eb3"
 dependencies = [
  "bincode",
  "context_error",
@@ -2763,9 +2763,9 @@ dependencies = [
 
 [[package]]
 name = "mzdata-spectrum"
-version = "0.70.1"
+version = "0.71.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06ce372db686e0a36e99125690f1fb600fa728d454221f6ac2f025ba538ead34"
+checksum = "3ee6c39fa0b649dc6b6be164b76349befa3f0dfdd265e7a77b8f7316c6ed641d"
 dependencies = [
  "identity-hash",
  "log",
@@ -4456,9 +4456,9 @@ dependencies = [
 
 [[package]]
 name = "thermorawfilereader"
-version = "0.8.7"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5c1dae419b10f68fb2057846afe87b99506223d977ce1c1b49ccbde80738ec"
+checksum = "102242836223baacd50960441b4123be9c44196983761c2ba09ef7d3f2cae93a"
 dependencies = [
  "bytemuck",
  "dotnetrawfilereader-sys",

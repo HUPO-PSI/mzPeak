@@ -97,7 +97,7 @@
         }
       ],
       "parameters": [],
-      "checksum": "1d72975c517f30a4f6e684bdfcd365a0cd3f7f38bd480f93a8eb604931fd120816a945d4735523a5bde7ca2ca1dd511d6aa40443290cf3aa513f12b7cd0d2a01"
+      "checksum": "50ef1f23ae99ab8b1c1ea40bdd2e452248867b2c9b111d065039a76515abfab12372ad4d8c32c084f289fbfd4923046a7b9739e4080464933c39ac95f722d574"
     },
     {
       "name": "spectra_metadata_scans.parquet",
@@ -142,7 +142,7 @@
         }
       ],
       "parameters": [],
-      "checksum": "0c1272711ec7aeeb31f9caa2bd77dc3de2c5c40e50fc1c8e6f36642750942d4eb9603b12e0932e9cc804199bbd1be4813f38a4874052c9ef74da05ca3de903af"
+      "checksum": "9c793932d562aeeb3a694ecf9e4e40d29e3a98df6f9df1fbb6131ac9c186ad1071ddd02aa2fa3446db2960d2423d371ead92266f102ece7e6ab254f7bdf65f5c"
     },
     {
       "name": "spectra_metadata_precursors.parquet",
@@ -182,7 +182,7 @@
         }
       ],
       "parameters": [],
-      "checksum": "19f845d0b056c018a7df494e26a0d8a101180b86892ead0888c286bc958eaf07c76859f81f71daab20edb591bdd4c99a4bad963f96acd7f5e12af8caf2a8a2ee"
+      "checksum": "3a0b7c25f45422dd58060f4aa7f567d7994360cca10715e2e6b166c3a7a617a5583b2e1d286b3a57f9d3641ad2879e908c78c6dd577dced46f62828464dcc7ec"
     },
     {
       "name": "spectra_metadata_selected_ions.parquet",
@@ -209,7 +209,7 @@
         }
       ],
       "parameters": [],
-      "checksum": "e27fef4803419546db2a3553e7b6aea0d8aa192dcd1abd9730ecc5b68903159abc01445f34e76f495ab44b1a0e05ba5d62c8a3141bcbbc461341efae67cfe09e"
+      "checksum": "ed22491c6e169f64286202791ceb0f4698891d9aec926935c5866afb23049f17ea3be140eacf8b8e2e7a831aade09ed936c588425baf42f3ad0deeca705eb507"
     },
     {
       "name": "chromatograms_metadata.parquet",
@@ -312,21 +312,22 @@
       "data_kind": "data_arrays",
       "column_mapping": [],
       "parameters": [],
-      "checksum": "f30507e8faadb74ae5f942c90fed84fdc2240239d3c73da0312b9176cd209072cafb3a26ab74eb3ff33d09f3247a1540c64daeddc9a3271103d81d33ac01812d"
+      "checksum": "990f5732a6840ff59cb9c4643efbea2adf3fa87521136ce392d3cc7d6e1b123e7fee314b344fd5a3cc14e364f86908f6d1c40c71fa55c0d68d08c0a6653fd06c"
     }
   ],
   "metadata": {
-    "sample_list": [
+    "cv_list": [
       {
-        "id": "_x0031_",
-        "name": "",
-        "parameters": [
-          {
-            "accession": "MS:1000002",
-            "name": "sample name",
-            "value": 1
-          }
-        ]
+        "full_name": "Proteomics Standards Initiative Mass Spectrometry Ontology",
+        "id": "MS",
+        "uri": "http://purl.obolibrary.org/obo/ms/4.1.249/psi-ms.obo",
+        "version": "4.1.249"
+      },
+      {
+        "full_name": "Units of measurement ontology",
+        "id": "UO",
+        "uri": "http://purl.obolibrary.org/obo/uo/releases/2026-01-16/uo.obo",
+        "version": "2026-01-16"
       }
     ],
     "data_processing_method_list": [
@@ -357,21 +358,15 @@
         ]
       }
     ],
-    "cv_list": [
-      {
-        "full_name": "Proteomics Standards Initiative Mass Spectrometry Ontology",
-        "id": "MS",
-        "uri": "http://purl.obolibrary.org/obo/ms/4.1.249/psi-ms.obo",
-        "version": "4.1.249"
-      },
-      {
-        "full_name": "Units of measurement ontology",
-        "id": "UO",
-        "uri": "http://purl.obolibrary.org/obo/uo/releases/2026-01-16/uo.obo",
-        "version": "2026-01-16"
-      }
-    ],
-    "version": "0.9.0",
+    "scan_settings_list": [],
+    "run": {
+      "default_data_processing_id": "pwiz_Reader_Thermo_conversion",
+      "default_instrument_configuration_id": 0,
+      "default_source_file_id": "RAW1",
+      "id": "small",
+      "parameters": [],
+      "start_time": "2005-07-20T19:44:22Z"
+    },
     "software_list": [
       {
         "id": "Xcalibur",
@@ -407,64 +402,20 @@
         "version": "0.1.0"
       }
     ],
-    "instrument_configuration_list": [
+    "sample_list": [
       {
-        "components": [
-          {
-            "component_type": "ionsource",
-            "order": 1,
-            "parameters": [
-              {
-                "accession": "MS:1000073",
-                "name": "electrospray ionization",
-                "value": null
-              },
-              {
-                "accession": "MS:1000057",
-                "name": "electrospray inlet",
-                "value": null
-              }
-            ]
-          },
-          {
-            "component_type": "analyzer",
-            "order": 2,
-            "parameters": [
-              {
-                "accession": "MS:1000083",
-                "name": "radial ejection linear ion trap",
-                "value": null
-              }
-            ]
-          },
-          {
-            "component_type": "detector",
-            "order": 3,
-            "parameters": [
-              {
-                "accession": "MS:1000253",
-                "name": "electron multiplier",
-                "value": null
-              }
-            ]
-          }
-        ],
-        "id": 1,
+        "id": "_x0031_",
+        "name": "",
         "parameters": [
           {
-            "accession": "MS:1000448",
-            "name": "LTQ FT",
-            "value": null
-          },
-          {
-            "accession": "MS:1000529",
-            "name": "instrument serial number",
-            "value": "SN06061F"
+            "accession": "MS:1000002",
+            "name": "sample name",
+            "value": 1
           }
-        ],
-        "scan_settings_id": null,
-        "software_id": "Xcalibur"
-      },
+        ]
+      }
+    ],
+    "instrument_configuration_list": [
       {
         "components": [
           {
@@ -521,17 +472,66 @@
         ],
         "scan_settings_id": null,
         "software_id": "Xcalibur"
+      },
+      {
+        "components": [
+          {
+            "component_type": "ionsource",
+            "order": 1,
+            "parameters": [
+              {
+                "accession": "MS:1000073",
+                "name": "electrospray ionization",
+                "value": null
+              },
+              {
+                "accession": "MS:1000057",
+                "name": "electrospray inlet",
+                "value": null
+              }
+            ]
+          },
+          {
+            "component_type": "analyzer",
+            "order": 2,
+            "parameters": [
+              {
+                "accession": "MS:1000083",
+                "name": "radial ejection linear ion trap",
+                "value": null
+              }
+            ]
+          },
+          {
+            "component_type": "detector",
+            "order": 3,
+            "parameters": [
+              {
+                "accession": "MS:1000253",
+                "name": "electron multiplier",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "id": 1,
+        "parameters": [
+          {
+            "accession": "MS:1000448",
+            "name": "LTQ FT",
+            "value": null
+          },
+          {
+            "accession": "MS:1000529",
+            "name": "instrument serial number",
+            "value": "SN06061F"
+          }
+        ],
+        "scan_settings_id": null,
+        "software_id": "Xcalibur"
       }
     ],
-    "run": {
-      "default_data_processing_id": "pwiz_Reader_Thermo_conversion",
-      "default_instrument_configuration_id": 0,
-      "default_source_file_id": "RAW1",
-      "id": "small",
-      "parameters": [],
-      "start_time": "2005-07-20T19:44:22Z"
-    },
-    "scan_settings_list": [],
+    "version": "0.9.0",
     "file_description": {
       "contents": [
         {

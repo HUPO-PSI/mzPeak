@@ -72,7 +72,6 @@ pub use visitor::{
     inflect_cv_term_to_column_name,
 };
 
-pub(crate) use base::implement_mz_metadata;
 pub(crate) use mini_peak::MiniPeakWriterType;
 
 /*
@@ -218,7 +217,10 @@ impl<'a> ArrayTypesSampler<'a> {
                 }
                 mzdata::spectrum::RefPeakDataLevel::Centroid(peak_set_vec) => {
                     match crate::writer::base::centroid_arrays_beyond_peaks(&s) {
-                        Some(map) => self.from_binary_array_map(map, BufferContext::Spectrum),
+                        Some(map) => {
+                            log::warn!("Expanding peak definition to cover all arrays in the mapping");
+                            self.from_binary_array_map(map, BufferContext::Spectrum)
+                        },
                         None => self.from_peak_type(peak_set_vec.as_slice()),
                     }
                 }
@@ -815,8 +817,6 @@ impl<
         this
     }
 
-    implement_mz_metadata!();
-
     fn add_spectrum_array_metadata(&mut self) {
         let spectrum_array_index: ArrayIndex = self.spectrum_data_buffers.as_array_index();
         self.append_key_value_metadata(
@@ -994,7 +994,6 @@ impl<
                 )?);
                 let s = self.spectrum_metadata_buffer.finish_spectrum();
                 self.write_struct_arrays(s)?;
-                self.append_metadata();
                 self.append_key_value_metadata(
                     SPECTRUM_COUNT.into(),
                     Some(self.spectrum_counter().to_string()),
@@ -1026,7 +1025,6 @@ impl<
 
                 let s = self.spectrum_metadata_buffer.finish_scan();
                 self.write_struct_arrays(s)?;
-                self.append_metadata();
                 self.append_key_value_metadata(
                     SPECTRUM_COUNT.into(),
                     Some(self.spectrum_counter().to_string()),
@@ -1060,7 +1058,6 @@ impl<
 
                 let s = self.spectrum_metadata_buffer.finish_precursor();
                 self.write_struct_arrays(s)?;
-                self.append_metadata();
                 self.append_key_value_metadata(
                     SPECTRUM_COUNT.into(),
                     Some(self.spectrum_counter().to_string()),
@@ -1094,7 +1091,6 @@ impl<
 
                 let s = self.spectrum_metadata_buffer.finish_selected_ion();
                 self.write_struct_arrays(s)?;
-                self.append_metadata();
                 self.append_key_value_metadata(
                     SPECTRUM_COUNT.into(),
                     Some(self.spectrum_counter().to_string()),
@@ -1141,7 +1137,6 @@ impl<
                     Some(self.wavelength_spectrum_metadata_buffer.len().to_string()),
                 );
 
-                self.append_metadata();
 
                 let arrays = self.wavelength_spectrum_metadata_buffer.finish_spectrum();
                 self.write_struct_arrays(arrays)?;
@@ -1175,7 +1170,6 @@ impl<
                     Some(self.wavelength_spectrum_metadata_buffer.len().to_string()),
                 );
 
-                self.append_metadata();
 
                 let arrays = self.wavelength_spectrum_metadata_buffer.finish_scan();
                 self.write_struct_arrays(arrays)?;
@@ -1369,7 +1363,6 @@ impl<
                     CHROMATOGRAM_DATA_POINT_COUNT.into(),
                     Some(self.chromatogram_data_buffers.point_count().to_string()),
                 );
-                self.append_metadata();
                 if let Err(e) = self.copy_metadata_to_index() {
                     log::error!("Failed to copy metadata to file index: {e}");
                 }
@@ -1827,7 +1820,7 @@ mod test {
         writer.finish()?;
         drop(writer);
 
-        let mut new_reader = MzPeakReader::from_buf(buf.into_inner().into())?;
+        let new_reader = MzPeakReader::from_buf(buf.into_inner().into())?;
         let peaks_entry = new_reader
             .file_index()
             .iter()
