@@ -3,6 +3,7 @@ import logging
 import json
 
 from typing import Any
+from collections import defaultdict, deque
 from collections.abc import Iterator, Sequence
 from enum import Enum
 
@@ -231,6 +232,9 @@ class _DataIndex:
                 break
         return rgs
 
+    def __bool__(self):
+        return self.init
+
     def __len__(self):
         try:
             return (
@@ -240,6 +244,45 @@ class _DataIndex:
             )
         except IndexError:
             return 0
+
+    def _index_to_row_group(self, indices: list[int]) -> dict[int, list[int]] | None:
+        if not self.row_group_index_ranges:
+            return None
+        out = defaultdict(list)
+        indices = sorted(indices)
+        # Build a queue with one-tuple indices for easy concatenation later
+        range_queue = deque([((i,), v) for i, v in enumerate(self.row_group_index_ranges)])
+        rg_i, current_rg_span = range_queue.popleft()
+        last_idx = None
+        last_rg_i = None
+        for idx in indices:
+            # Check the current row group
+            if idx in current_rg_span:
+                out[rg_i].append(idx)
+            else:
+                # Advance to the next row group and check if it contains this index
+                while idx not in current_rg_span and range_queue:
+                    last_rg_i = rg_i
+                    rg_i, current_rg_span = range_queue.popleft()
+                    # Does the last index straddle two row groups?
+                    if last_idx is not None and last_idx in current_rg_span:
+                        # We have a straddling read, the same stream will need to visit two or more row groups
+                        # to read this index. This isn't supposed to happen, but sometimes buffered writers will
+                        # do it anyway when writing enormous entries.
+                        last = out.pop(last_rg_i)
+                        rg_i = last_rg_i + rg_i
+                        out[rg_i] = last
+                        out[rg_i].append(last_idx)
+                # If we fall through the while loop, we might just have reached the last row group
+                # but not actually found the index we are looking for.
+                if idx in current_rg_span:
+                    out[rg_i].append(idx)
+                else:
+                    raise ValueError(
+                        f"{idx} not found in any row group for {self.row_group_index_ranges}"
+                    )
+            last_idx = idx
+        return out
 
 
 class _BatchIterator(Iterator[tuple[int, pa.RecordBatch]]):
@@ -368,7 +411,7 @@ class _BatchIterator(Iterator[tuple[int, pa.RecordBatch]]):
             logger.debug("Reached the end of the batch stream")
             self.batch = None
             return
-        lowest_index = pc.min(pc.struct_field(batch, self.index_column)).as_py()
+        lowest_index = pc.struct_field(batch, self.index_column)[0].as_py()
         if update_index and (
             (self.current_index is not None and lowest_index > self.current_index)
             or self.current_index is None
@@ -1399,10 +1442,11 @@ class MzPeakArrayDataReader(Sequence[_SpectrumArrays]):
                     return BufferFormat.ChunkValues
             raise ValueError("Could not infer buffer format")
 
-    def _batch_iterator(self, index: int=0) -> _SeekableIter[pa.RecordBatch]:
+    def _batch_iterator(self, index: int=0, row_groups: list[int] | None = None, batch_size_scale: float = 1.0) -> _SeekableIter[pa.RecordBatch]:
         buffer_fmt = self.buffer_format()
         if buffer_fmt == BufferFormat.Point:
-            it = self.handle.iter_batches(columns=["point"])
+            batch_size = int(2 ** 16 * batch_size_scale)
+            it = self.handle.iter_batches(batch_size, columns=["point"], row_groups=row_groups)
             return _SeekableIter(
                 _BatchIterator(
                     it,
@@ -1411,7 +1455,8 @@ class MzPeakArrayDataReader(Sequence[_SpectrumArrays]):
                 )
             )
         elif buffer_fmt == BufferFormat.ChunkValues:
-            it = self.handle.iter_batches(128, columns=["chunk"])
+            batch_size = int(128 * batch_size_scale)
+            it = self.handle.iter_batches(batch_size, columns=["chunk"], row_groups=row_groups)
             return _SeekableIter(
                 _BatchIterator(
                     it,
@@ -1422,8 +1467,13 @@ class MzPeakArrayDataReader(Sequence[_SpectrumArrays]):
         else:
             raise ValueError(buffer_fmt)
 
-    def _data_iterator(self, index: int=0):
-        it = self._batch_iterator(index)
+    def _data_iterator(
+        self,
+        index: int = 0,
+        row_groups: list[int] | None = None,
+        batch_size_scale: float = 1.0,
+    ):
+        it = self._batch_iterator(index, row_groups=row_groups, batch_size_scale=batch_size_scale)
         fmt = self.buffer_format()
         if fmt == BufferFormat.ChunkValues:
             cleaner = _ChunkBatchCleaner(

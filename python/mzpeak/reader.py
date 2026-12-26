@@ -954,6 +954,19 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
     spectrum_peak_data: MzPeakArrayDataReader | None = None
     prefer_peaks: bool = False
 
+    def _select_spectrum_store(
+        self, index: int
+    ) -> tuple[MzPeakArrayDataReader | None, DataKind | None]:
+        """Choose which data file holds the signal of spectrum ``index``, if any."""
+        dp = self.spectrum_metadata.data_point_count(index)
+        pk = self.spectrum_metadata.peak_count(index)
+        peaks = (pk, self.spectrum_peak_data, DataKind.Peaks)
+        arrays = (dp, self.spectrum_data, DataKind.DataArrays)
+        for count, store, mode in (peaks, arrays) if self.prefer_peaks else (arrays, peaks):
+            if not pd.isna(count) and count > 0 and store is not None:
+                return store, mode
+        return None, None
+
     def read_spectrum(
         self, index: int | str | Iterable[int | str] | slice
     ) -> _SpectrumType | list[_SpectrumType]:
