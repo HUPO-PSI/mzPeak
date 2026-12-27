@@ -404,11 +404,6 @@ class _BatchIterator(Iterator[tuple[int, pa.RecordBatch]]):
             return None
         return (index_col[0].as_py(), index_col[-1].as_py())
 
-    def _batch_has_index_query(self, index: int) -> bool:
-        val = self._batch_index_range()
-        if not val: return False
-        return val[0] <= index <= val[1]
-
     def _extract_for_index(self) -> pa.RecordBatch | None:
         if self.batch is None:
             raise StopIteration()
@@ -461,7 +456,8 @@ class _BatchIterator(Iterator[tuple[int, pa.RecordBatch]]):
         if index == self.current_index:
             return self
         else:
-            while not self._batch_has_index_query(index):
+            # The index may be absent, so stop at the first batch that reaches it or goes past it
+            while (span := self._batch_index_range()) and span[1] < index:
                 self._read_next_chunk(True)
             self._skip_before(index)
             return self
@@ -571,6 +567,10 @@ class _PointBatchCleaner(_BatchCleanerBase):
         for i in nulls:
             data.pop(fields[i])
 
+        # This has to come before the columns are renamed
+        if self.drop_index:
+            data.pop(self.index_name, None)
+
         for k, v in {
             k: v.array_name for k, v in self.array_index.items() if k in data
         }.items():
@@ -656,8 +656,6 @@ class _PointBatchCleaner(_BatchCleanerBase):
 
             result[k] = np.asarray(v)
 
-        if self.drop_index and self.index_name in result:
-            result.pop(self.index_name)
         return result
 
 
@@ -1579,8 +1577,6 @@ class _DataBatchIter(
         self.buffer_format = buffer_format
         self.inner = inner
         self._empty_arrays = _empty_arrays
-        if self.inner._peek is not None:
-            self._coerce_peeked()
 
     @property
     def current_index(self) -> int:
@@ -1589,33 +1585,27 @@ class _DataBatchIter(
     def empty_arrays(self) -> _SpectrumArrays | None:
         return self._empty_arrays.copy() if self._empty_arrays is not None else None
 
-    def _coerce_peeked(self):
-        self.inner._peek = (
-            self.inner._peek[0],
-            self.batch_cleaner.expand(self.inner._peek[1]),
-        )
-
     def peek(self) -> tuple[int, _SpectrumArrays] | None:
-        if self.inner._peek is None:
-            try:
-                self.inner._peek = next(self.inner)
-                self._coerce_peeked()
-            except StopIteration:
-                return None
-        return self.inner._peek
+        peeked = self.inner.peek()
+        if peeked is None:
+            return None
+        return (peeked[0], self.batch_cleaner.expand(peeked[1]))
 
     def __next__(self) -> tuple[int, _SpectrumArrays]:
-        if self.inner._peek is not None:
-            val = self.inner._peek
-            self.inner._peek = None
-            self.peek()
-            return val
         i, batch = next(self.inner)
         return (i, self.batch_cleaner.expand(batch))
 
+    # Moving only needs the index, so the rows that are passed over are not decoded.
+    # The peeked item is kept, as the index after a gap would be lost otherwise.
+    def index(self) -> int | None:
+        return self.inner.index()
+
+    def seek(self, index: int) -> bool:
+        try:
+            return self.inner.seek(index)
+        except StopIteration:
+            # The data ends before `index`
+            return False
+
     def __repr__(self):
         return f"{self.__class__.__name__}({self.buffer_format}, {self.inner})"
-
-    def _skip_ahead(self, index):
-        if index >= self.inner.current_index:
-            self.inner.seek(index)
