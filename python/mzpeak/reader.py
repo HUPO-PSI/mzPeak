@@ -982,6 +982,10 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
                 store = self.spectrum_peak_data
             elif mode == DataKind.DataArrays:
                 store = self.spectrum_data
+            # PROBLEM: one spectrum without signal raised NotImplementedError for the whole list
+            elif mode is None:
+                # No signal is stored, the caller fills in empty arrays
+                continue
             else:
                 raise NotImplementedError(mode)
 
@@ -1043,14 +1047,21 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
             spec["data_kind"] = mode
 
         elif isinstance(index, Iterable):
+            # PROBLEM: `not index` raises ValueError for a NumPy array with several elements
+            index = list(index)
             if not index:
                 return []
             metadata = [self.spectrum_metadata[i] for i in index]
             array_data = self._read_many_spectra([m['index'] for m in metadata])
+            seen = set()
             for m in metadata:
                 if dat := array_data.get(m['index']):
                     m['data_kind'] = dat[0]
-                    m.update(dat[1])
+                    # PROBLEM: reader[[5, 5]] raised "Cannot rewind iterator". It is now read once and copied here.
+                    # A repeated key must not share arrays with its first occurrence
+                    repeated = m['index'] in seen
+                    m.update({k: v.copy() for k, v in dat[1].items()} if repeated else dat[1])
+                    seen.add(m['index'])
                 else:
                     if self.prefer_peaks and self.spectrum_peak_data:
                         m.update(self.spectrum_peak_data._empty_array_map())
