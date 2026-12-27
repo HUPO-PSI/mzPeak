@@ -4,7 +4,7 @@ import json
 
 from typing import Any
 from collections import defaultdict, deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Sequence, Iterable
 from enum import Enum
 
 import numpy as np
@@ -245,11 +245,15 @@ class _DataIndex:
         except IndexError:
             return 0
 
-    def _index_to_row_group(self, indices: list[int]) -> dict[int, list[int]] | None:
+    def _index_to_row_group(self, indices: Iterable[int] | np.typing.NDArray) -> dict[int, list[int]] | None:
         if not self.row_group_index_ranges:
             return None
         out = defaultdict(list)
-        indices = sorted(indices)
+        if isinstance(indices, np.ndarray):
+            if (indices[:-1] > indices[1:]).any():
+                indices.sort()
+        else:
+            indices = sorted(indices)
         # Build a queue with one-tuple indices for easy concatenation later
         range_queue = deque([((i,), v) for i, v in enumerate(self.row_group_index_ranges)])
         rg_i, current_rg_span = range_queue.popleft()
@@ -1164,6 +1168,17 @@ class MzPeakArrayDataReader(Sequence[_SpectrumArrays]):
             has_multiple_indices=has_mulitple_indices,
         )
         return cleaner.expand(data)
+
+    def read_data_by_row_group(self, indices: Iterable[int]) -> dict[int, _SpectrumArrays]:
+        blocks = {}
+        rg_to_targets = (self._point_index or self._chunk_index)._index_to_row_group(indices)
+        for rgs, targets in rg_to_targets.items():
+            it = self._data_iterator(row_groups=list(rgs))
+            for i, target in enumerate(targets):
+                if it.seek(target):
+                    j, dat = next(it)
+                    blocks[j] = dat
+        return blocks
 
     def read_data_for_range(self, index_range: slice | list[int], coordinate_range: Span[float] | None = None) -> _SpectrumArrays:
         """

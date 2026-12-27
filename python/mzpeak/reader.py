@@ -3,10 +3,12 @@ import json
 import logging
 import zipfile
 import zlib
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from functools import partial
+from numbers import Integral
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, ClassVar, Optional
 
@@ -967,6 +969,26 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
                 return store, mode
         return None, None
 
+    def _read_many_spectra(self, indices: Iterable[int]) -> dict[int, tuple[DataKind, _SpectrumArrays]]:
+        modality = defaultdict(list)
+        for i in indices:
+            if isinstance(i, str):
+                raise NotImplementedError()
+            modality[self._select_spectrum_store(i)[1]].append(i)
+
+        blocks = {}
+        for mode, indices_in in modality.items():
+            if mode == DataKind.Peaks:
+                store = self.spectrum_peak_data
+            elif mode == DataKind.DataArrays:
+                store = self.spectrum_data
+            else:
+                raise NotImplementedError(mode)
+
+            for key, arrays in store.read_data_by_row_group(indices_in).items():
+                blocks[key] = (mode, arrays)
+        return blocks
+
     def read_spectrum(
         self, index: int | str | Iterable[int | str] | slice
     ) -> _SpectrumType | list[_SpectrumType]:
@@ -987,7 +1009,8 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
         :class:`dict` or :class:`list` of :class:`dict`
             The spectrum or spectra requested
         """
-        if isinstance(index, (int, str)):
+        spec = None
+        if isinstance(index, (Integral, str, )):
             spec = self.spectrum_metadata[index]
             index = spec["index"]
             dp = self.spectrum_metadata.data_point_count(index)
@@ -1022,7 +1045,20 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
         elif isinstance(index, Iterable):
             if not index:
                 return []
-            spec = [self.read_spectrum(i) for i in index]
+            metadata = [self.spectrum_metadata[i] for i in index]
+            array_data = self._read_many_spectra([m['index'] for m in metadata])
+            for m in metadata:
+                if dat := array_data.get(m['index']):
+                    m['data_kind'] = dat[0]
+                    m.update(dat[1])
+                else:
+                    if self.prefer_peaks and self.spectrum_peak_data:
+                        m.update(self.spectrum_peak_data._empty_array_map())
+                        m['data_kind'] = DataKind.Peaks
+                    else:
+                        m.update(self.spectrum_data._empty_array_map())
+                        m['data_kind'] = DataKind.DataArrays
+            spec = metadata
         elif isinstance(index, slice):
             start = index.start or 0
             end = index.stop or len(self)
@@ -1037,6 +1073,8 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
                         break
             else:
                 spec = self.read_spectrum(range(start, end, step))
+        if spec is None:
+            raise IndexError(index)
         return spec
 
     def __iter__(self) -> MzPeakFileIter:
@@ -1560,7 +1598,8 @@ class MzPeakFile(_MzPeakFileBase, _EntityCollectionMixin):
         :class:`dict` or :class:`list` of :class:`dict`
             The chromatogram or chromatograms requested
         """
-        if isinstance(index, (int, str)):
+        chrom = None
+        if isinstance(index, (int, str, Integral)):
             chrom = self.chromatogram_metadata[index]
             index = chrom["index"]
             data = self.chromatogram_data[index]
@@ -1574,6 +1613,8 @@ class MzPeakFile(_MzPeakFileBase, _EntityCollectionMixin):
             end = index.stop or len(self)
             step = index.step or 1
             chrom = self.read_chromatogram(range(start, end, step))
+        if chrom is None:
+            raise IndexError(index)
         return chrom
 
     def __repr__(self):
