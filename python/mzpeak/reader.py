@@ -4,6 +4,7 @@ import logging
 import zipfile
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from functools import partial
@@ -154,6 +155,25 @@ def _format_param(param: dict):
     if param.get("unit"):
         param["unit"] = _format_curie(param["unit"])
     return param
+
+
+def _rows_by_index(df: pd.DataFrame, indices: Iterable[int]) -> dict[int, list[dict]]:
+    """
+    Convert the rows of all ``indices`` at once, grouped by index in table order.
+
+    ``indices`` must be unique. Those without any rows are left out.
+    """
+    positions = df.index.get_indexer_for(pd.Index(list(indices), dtype=df.index.dtype))
+    positions = positions[positions >= 0]
+    if len(positions) > 8:
+        rows = df.iloc[positions].to_dict("records")
+    else:
+        # The fixed cost of the bulk conversion would slow down reading a single index
+        rows = [df.iloc[p].to_dict() for p in positions]
+    grouped = {}
+    for i, row in zip(df.index[positions], rows):
+        grouped.setdefault(i, []).append(row)
+    return grouped
 
 
 def _clean_frame(df: pd.DataFrame, clean_columns: bool = True):
@@ -400,32 +420,42 @@ class _PrecursorReadMixin:
     precursors: pd.DataFrame
     selected_ions: pd.DataFrame
 
-    def _unpack_precursors(
-        self, spec: dict, i: int
-    ):
-        precursors_of = self.precursors.loc[[i]]
-        precursors_of["activation"] = precursors_of["activation"].apply(
-            lambda x: {
-                k: v
-                if k != "parameters"
-                else [_format_param(vi) for vi in v]
-                for k, v in x.items()
-            }
-        )
-        try:
-            ions = self.selected_ions.loc[[i]]
-            ions["parameters"] = ions["parameters"].apply(
-                lambda x: [_format_param(v) for v in x]
-            )
-            if 'precursor_index' in precursors_of.columns:
-                ions_per_precursor = {k: v.to_dict("records") for k, v in ions.groupby('precursor_index')}
-                precursors_of['selected_ions'] = precursors_of["precursor_index"].map(ions_per_precursor)
-            else:
-                precursors_of['selected_ions'] = [ions.to_dict("records")]
+    def _unpack_precursors(self, specs: dict[int, dict]):
+        """Add ``precursors``, with their ``selected_ions``, to each entity in ``specs``, keyed by index"""
+        ions_of = _rows_by_index(self.selected_ions, specs)
+        for i, precursors in _rows_by_index(self.precursors, specs).items():
+            try:
+                for precursor in precursors:
+                    precursor["activation"] = {
+                        k: v
+                        if k != "parameters"
+                        else [_format_param(vi) for vi in v]
+                        for k, v in precursor["activation"].items()
+                    }
+            except KeyError:
+                continue
+            specs[i]["precursors"] = precursors
+            if i in ions_of:
+                try:
+                    self._attach_selected_ions(precursors, ions_of[i])
+                except KeyError:
+                    pass
 
-        except KeyError:
-            pass
-        spec["precursors"] = precursors_of.to_dict("records")
+    def _attach_selected_ions(self, precursors: list[dict], ions: list[dict]):
+        for ion in ions:
+            ion["parameters"] = [_format_param(v) for v in ion["parameters"]]
+        if "precursor_index" not in precursors[0]:
+            # Without the column there is no way to tell which precursor an ion belongs to
+            if len(precursors) > 1:
+                raise ValueError("Cannot assign selected ions to several precursors without `precursor_index`")
+            precursors[0]["selected_ions"] = ions
+            return
+        ions_per_precursor = {}
+        for ion in ions:
+            if not pd.isna(ion["precursor_index"]):
+                ions_per_precursor.setdefault(ion["precursor_index"], []).append(ion)
+        for precursor in precursors:
+            precursor["selected_ions"] = ions_per_precursor.get(precursor["precursor_index"], np.nan)
 
 
 @dataclass
@@ -768,32 +798,37 @@ class MzPeakSpectrumMetadataReader(_PrecursorReadMixin, _DataPointCountMixin):
         )
 
     def __getitem__(self, i: int | str):
-        if isinstance(i, str):
-            i = self.id_index[i]
-        spec = self.spectra.loc[i].to_dict()
-        spec["parameters"] = [_format_param(v) for v in spec["parameters"]]
+        return self._read_list([i])[0]
 
-        spec["scans"] = self.scans.loc[i]
-        if isinstance(spec["scans"], pd.DataFrame):
-            spec["scans"] = spec["scans"].reset_index(drop=True).to_dict(orient='records')
-        else:
-            spec["scans"] = spec['scans'].to_dict()
+    def _read_list(self, keys: Sequence[int | str]) -> list[dict]:
+        """Read the metadata of several spectra, converting the rows of each table only once"""
+        indices = [self.id_index[key] if isinstance(key, str) else key for key in keys]
+        for i in indices:
+            self.spectra.index.get_loc(i)  # Raises `KeyError` for an unknown index
 
-        if isinstance(spec["scans"], dict):
-            spec["scans"]["parameters"] = [
-                _format_param(v) for v in spec["scans"]["parameters"]
-            ]
-            spec["scans"] = [spec["scans"]]
-        else:
+        unique = dict.fromkeys(indices)
+        scans_of = _rows_by_index(self.scans, unique)
+        specs = {}
+        for i, (spec,) in _rows_by_index(self.spectra, unique).items():
+            spec["parameters"] = [_format_param(v) for v in spec["parameters"]]
+            spec["scans"] = scans_of[i]
             for scan in spec["scans"]:
                 scan["parameters"] = [_format_param(v) for v in scan["parameters"]]
-        try:
-            self._unpack_precursors(spec, i)
-        except KeyError:
-            pass
-        spec["index"] = i
-        _AuxiliaryArrayDecoder._unpack(spec)
-        return spec
+            specs[i] = spec
+        self._unpack_precursors(specs)
+        for i, spec in specs.items():
+            spec["index"] = i
+            _AuxiliaryArrayDecoder._unpack(spec)
+
+        result = []
+        seen = set()
+        for i in indices:
+            # A repeated key must not share anything with its first occurrence
+            spec = deepcopy(specs[i]) if i in seen else specs[i]
+            seen.add(i)
+            spec["index"] = i
+            result.append(spec)
+        return result
 
     def __len__(self):
         return self.spectra.index.size
@@ -873,10 +908,7 @@ class MzPeakChromatogramMetadataReader(_PrecursorReadMixin, _DataPointCountMixin
             i = self.id_index[i]
         spec = self.chromatograms.loc[i].to_dict()
         spec["parameters"] = [_format_param(v) for v in spec["parameters"]]
-        try:
-            self._unpack_precursors(spec, i)
-        except KeyError:
-            pass
+        self._unpack_precursors({i: spec})
         spec["index"] = i
         _AuxiliaryArrayDecoder._unpack(spec)
         return spec
@@ -960,9 +992,12 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
         """
         Read a spectrum by its ``index`` or ``id`` attribute.
 
-        If a list is provided, each of those spectra will be
-        retrieved. If a :class:`slice` is provided, the consecutive
+        If a list (or other iterable) is provided, each of those spectra will be
+        retrieved, in the order given. If a :class:`slice` is provided, the consecutive
         spectra will be returned.
+
+        Passing many indices at once is much faster than reading them one by one,
+        because each row group of the signal data is decoded only once.
 
         Parameters
         ----------
@@ -977,39 +1012,12 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
         if isinstance(index, (int, str)):
             spec = self.spectrum_metadata[index]
             index = spec["index"]
-            dp = self.spectrum_metadata.data_point_count(index)
-            pk = self.spectrum_metadata.peak_count(index)
-            data = None
-            mode = None
-            if self.prefer_peaks:
-                if not pd.isna(pk) and pk > 0 and self.spectrum_peak_data is not None:
-                    data = self.spectrum_peak_data[index]
-                    mode = DataKind.Peaks
-                elif not pd.isna(dp) and dp > 0 and self.spectrum_data is not None:
-                    data = self.spectrum_data[index]
-                    mode = DataKind.DataArrays
-            else:
-                if not pd.isna(dp) and dp > 0 and self.spectrum_data is not None:
-                    data = self.spectrum_data[index]
-                    mode = DataKind.DataArrays
-                elif not pd.isna(pk) and pk > 0 and self.spectrum_peak_data is not None:
-                    data = self.spectrum_peak_data[index]
-                    mode = DataKind.Peaks
-            if not data:
-                if self.prefer_peaks and self.spectrum_peak_data:
-                    data = self.spectrum_peak_data._empty_array_map()
-                    mode = DataKind.Peaks
-                else:
-                    data = self.spectrum_data._empty_array_map()
-                    mode = DataKind.DataArrays
-            if data:
-                spec.update(data)
-            spec["data_kind"] = mode
+            store, mode = self._select_spectrum_store(index)
+            data = store[index] if store is not None else None
+            self._attach_spectrum_data(spec, data, mode)
 
         elif isinstance(index, Iterable):
-            if not index:
-                return []
-            spec = [self.read_spectrum(i) for i in index]
+            spec = self._read_spectrum_list(list(index))
         elif isinstance(index, slice):
             start = index.start or 0
             end = index.stop or len(self)
@@ -1025,6 +1033,65 @@ class _EntityCollectionMixin(Sequence[_SpectrumType]):
             else:
                 spec = self.read_spectrum(range(start, end, step))
         return spec
+
+    def _select_spectrum_store(
+        self, index: int
+    ) -> tuple[MzPeakArrayDataReader | None, DataKind | None]:
+        """Choose which data file holds the signal of spectrum ``index``, if any."""
+        dp = self.spectrum_metadata.data_point_count(index)
+        pk = self.spectrum_metadata.peak_count(index)
+        peaks = (pk, self.spectrum_peak_data, DataKind.Peaks)
+        arrays = (dp, self.spectrum_data, DataKind.DataArrays)
+        for count, store, mode in (peaks, arrays) if self.prefer_peaks else (arrays, peaks):
+            if not pd.isna(count) and count > 0 and store is not None:
+                return store, mode
+        return None, None
+
+    def _attach_spectrum_data(
+        self, spec: _SpectrumType, data: _SpectrumArrays | None, mode: DataKind | None
+    ):
+        """Add the signal arrays, or empty ones, to the metadata of one spectrum."""
+        if not data:
+            if self.prefer_peaks and self.spectrum_peak_data:
+                data = self.spectrum_peak_data._empty_array_map()
+                mode = DataKind.Peaks
+            else:
+                data = self.spectrum_data._empty_array_map()
+                mode = DataKind.DataArrays
+        if data:
+            spec.update(data)
+        spec["data_kind"] = mode
+
+    def _read_spectrum_list(self, keys: list[int | str]) -> list[_SpectrumType]:
+        """Read several spectra, decoding each row group of the signal data only once."""
+        if not all(isinstance(key, (int, str, np.integer)) for key in keys):
+            # Nested lists, slices and the like are resolved one element at a time
+            return [self.read_spectrum(key) for key in keys]
+        # NumPy integers, e.g. from an index array, would otherwise leak into the results
+        keys = [int(key) if isinstance(key, np.integer) else key for key in keys]
+        specs = self.spectrum_metadata._read_list(keys)
+        selected = [self._select_spectrum_store(spec["index"]) for spec in specs]
+
+        wanted: dict[DataKind, tuple[MzPeakArrayDataReader, list[int]]] = {}
+        for spec, (store, mode) in zip(specs, selected):
+            if store is not None:
+                wanted.setdefault(mode, (store, []))[1].append(spec["index"])
+        signal = {
+            mode: store._read_data_for_indices(indices)
+            for mode, (store, indices) in wanted.items()
+        }
+
+        seen = set()
+        for spec, (store, mode) in zip(specs, selected):
+            data = None
+            if store is not None:
+                data = signal[mode][spec["index"]]
+                # A repeated key must not share arrays with its first occurrence
+                if spec["index"] in seen:
+                    data = {name: values.copy() for name, values in data.items()}
+                seen.add(spec["index"])
+            self._attach_spectrum_data(spec, data, mode)
+        return specs
 
     def __iter__(self) -> MzPeakFileIter:
         return MzPeakFileIter.from_archive_spectra(self)
