@@ -3,7 +3,7 @@ import logging
 import json
 
 from typing import Any
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Iterator, Sequence, Iterable
 from enum import Enum
 
@@ -248,44 +248,26 @@ class _DataIndex:
     def _index_to_row_group(self, indices: Iterable[int] | np.typing.NDArray) -> dict[int, list[int]] | None:
         if not self.row_group_index_ranges:
             return None
+        # PROBLEM: a spectrum in two row groups was read wrong, with 1000 rows per group:
+        # [3, 4] -> {(0, 1): [3, 3, 4]}: 3 was added twice, reading it again raised "Cannot rewind iterator"
+        # [3]    -> {(0,): [3]}: the second row group was missed, 515 of 1006 points returned, no error
         out = defaultdict(list)
-        if isinstance(indices, np.ndarray):
-            if (indices[:-1] > indices[1:]).any():
-                indices.sort()
-        else:
-            indices = sorted(indices)
-        # Build a queue with one-tuple indices for easy concatenation later
-        range_queue = deque([((i,), v) for i, v in enumerate(self.row_group_index_ranges)])
-        rg_i, current_rg_span = range_queue.popleft()
-        last_idx = None
-        last_rg_i = None
-        for idx in indices:
-            # Check the current row group
-            if idx in current_rg_span:
-                out[rg_i].append(idx)
+        current = ()
+        for idx in sorted(set(indices)):
+            rgs = tuple(self.row_groups_for_index(idx))
+            if not rgs:
+                raise ValueError(
+                    f"{idx} not found in any row group for {self.row_group_index_ranges}"
+                )
+            if current and rgs != current and rgs[0] <= current[-1]:
+                # This index shares a row group with the previous ones, but also needs another
+                # one. Read them all as one stream, so that no row group is decoded twice.
+                targets = out.pop(current)
+                current += tuple(rg for rg in rgs if rg > current[-1])
+                out[current] = targets
             else:
-                # Advance to the next row group and check if it contains this index
-                while idx not in current_rg_span and range_queue:
-                    last_rg_i = rg_i
-                    rg_i, current_rg_span = range_queue.popleft()
-                    # Does the last index straddle two row groups?
-                    if last_idx is not None and last_idx in current_rg_span:
-                        # We have a straddling read, the same stream will need to visit two or more row groups
-                        # to read this index. This isn't supposed to happen, but sometimes buffered writers will
-                        # do it anyway when writing enormous entries.
-                        last = out.pop(last_rg_i)
-                        rg_i = last_rg_i + rg_i
-                        out[rg_i] = last
-                        out[rg_i].append(last_idx)
-                # If we fall through the while loop, we might just have reached the last row group
-                # but not actually found the index we are looking for.
-                if idx in current_rg_span:
-                    out[rg_i].append(idx)
-                else:
-                    raise ValueError(
-                        f"{idx} not found in any row group for {self.row_group_index_ranges}"
-                    )
-            last_idx = idx
+                current = rgs
+            out[current].append(idx)
         return out
 
 
@@ -450,11 +432,6 @@ class _BatchIterator(Iterator[tuple[int, pa.RecordBatch]]):
             return None
         return (index_col[0].as_py(), index_col[-1].as_py())
 
-    def _batch_has_index_query(self, index: int) -> bool:
-        val = self._batch_index_range()
-        if not val: return False
-        return val[0] <= index <= val[1]
-
     def _extract_for_index(self) -> pa.RecordBatch | None:
         if self.batch is None:
             raise StopIteration()
@@ -507,7 +484,10 @@ class _BatchIterator(Iterator[tuple[int, pa.RecordBatch]]):
         if index == self.current_index:
             return self
         else:
-            while not self._batch_has_index_query(index):
+            # PROBLEM: endless loop. The old condition waited for a batch that contains `index`. If one batch
+            # ends with 6 and the next starts with 9, no batch contains 8, not even after the end of the file.
+            # The index may be absent, so stop at the first batch that reaches it or goes past it
+            while (span := self._batch_index_range()) and span[1] < index:
                 self._read_next_chunk(True)
             self._skip_before(index)
             return self
@@ -617,6 +597,12 @@ class _PointBatchCleaner(_BatchCleanerBase):
         for i in nulls:
             data.pop(fields[i])
 
+        # PROBLEM: the index column was dropped after it had been renamed to "index array", so it was not
+        # found and stayed in the result of lists and slices, but not of single reads.
+        # This has to come before the columns are renamed
+        if self.drop_index:
+            data.pop(self.index_name, None)
+
         for k, v in {
             k: v.array_name for k, v in self.array_index.items() if k in data
         }.items():
@@ -702,8 +688,6 @@ class _PointBatchCleaner(_BatchCleanerBase):
 
             result[k] = np.asarray(v)
 
-        if self.drop_index and self.index_name in result:
-            result.pop(self.index_name)
         return result
 
 
@@ -1174,7 +1158,7 @@ class MzPeakArrayDataReader(Sequence[_SpectrumArrays]):
         rg_to_targets = (self._point_index or self._chunk_index)._index_to_row_group(indices)
         for rgs, targets in rg_to_targets.items():
             it = self._data_iterator(row_groups=list(rgs))
-            for i, target in enumerate(targets):
+            for target in targets:
                 if it.seek(target):
                     j, dat = next(it)
                     blocks[j] = dat
@@ -1543,8 +1527,6 @@ class _DataBatchIter(
         self.buffer_format = buffer_format
         self.inner = inner
         self._empty_arrays = _empty_arrays
-        if self.inner._peek is not None:
-            self._coerce_peeked()
 
     @property
     def current_index(self) -> int:
@@ -1553,33 +1535,33 @@ class _DataBatchIter(
     def empty_arrays(self) -> _SpectrumArrays | None:
         return self._empty_arrays.copy() if self._empty_arrays is not None else None
 
-    def _coerce_peeked(self):
-        self.inner._peek = (
-            self.inner._peek[0],
-            self.batch_cleaner.expand(self.inner._peek[1]),
-        )
-
+    # PROBLEM: a spectrum after a gap was lost without an error. Gaps are normal: profile spectra are in
+    # `spectra_data` and centroid spectra in `spectra_peaks`, but both tables share one numbering.
+    # Example, `small.mzpeak`: 7 and 8 are profile spectra, so peaks hold 2-6 and 9-13, and seek(9)
+    # first moved to 8. As 8 is absent, it already stood at 9, and the next step dropped 9.
+    # reader[[2, 9]] and reader[9:12] returned 0 instead of 552 points for 9. Slices also in `main`.
+    # Every spectrum that was peeked at was decoded too, although nobody had requested it.
     def peek(self) -> tuple[int, _SpectrumArrays] | None:
-        if self.inner._peek is None:
-            try:
-                self.inner._peek = next(self.inner)
-                self._coerce_peeked()
-            except StopIteration:
-                return None
-        return self.inner._peek
+        peeked = self.inner.peek()
+        if peeked is None:
+            return None
+        return (peeked[0], self.batch_cleaner.expand(peeked[1]))
 
     def __next__(self) -> tuple[int, _SpectrumArrays]:
-        if self.inner._peek is not None:
-            val = self.inner._peek
-            self.inner._peek = None
-            self.peek()
-            return val
         i, batch = next(self.inner)
         return (i, self.batch_cleaner.expand(batch))
 
+    # Moving only needs the index, so the rows that are passed over are not decoded
+    def index(self) -> int | None:
+        return self.inner.index()
+
+    def seek(self, index: int) -> bool:
+        try:
+            return self.inner.seek(index)
+        # PROBLEM: reader[44:47] raised StopIteration, because `spectra_data` ends before 44. Also in `main`.
+        except StopIteration:
+            # The data ends before `index`
+            return False
+
     def __repr__(self):
         return f"{self.__class__.__name__}({self.buffer_format}, {self.inner})"
-
-    def _skip_ahead(self, index):
-        if index >= self.inner.current_index:
-            self.inner.seek(index)
