@@ -1,9 +1,10 @@
 from dataclasses import dataclass  # noqa: I001
+from bisect import bisect_right
 import logging
 import json
 
 from typing import Any
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from enum import Enum
 
 import numpy as np
@@ -403,11 +404,6 @@ class _BatchIterator(Iterator[tuple[int, pa.RecordBatch]]):
             return None
         return (index_col[0].as_py(), index_col[-1].as_py())
 
-    def _batch_has_index_query(self, index: int) -> bool:
-        val = self._batch_index_range()
-        if not val: return False
-        return val[0] <= index <= val[1]
-
     def _extract_for_index(self) -> pa.RecordBatch | None:
         if self.batch is None:
             raise StopIteration()
@@ -460,7 +456,8 @@ class _BatchIterator(Iterator[tuple[int, pa.RecordBatch]]):
         if index == self.current_index:
             return self
         else:
-            while not self._batch_has_index_query(index):
+            # The index may be absent, so stop at the first batch that reaches it or goes past it
+            while (span := self._batch_index_range()) and span[1] < index:
                 self._read_next_chunk(True)
             self._skip_before(index)
             return self
@@ -570,6 +567,10 @@ class _PointBatchCleaner(_BatchCleanerBase):
         for i in nulls:
             data.pop(fields[i])
 
+        # This has to come before the columns are renamed
+        if self.drop_index:
+            data.pop(self.index_name, None)
+
         for k, v in {
             k: v.array_name for k, v in self.array_index.items() if k in data
         }.items():
@@ -655,8 +656,6 @@ class _PointBatchCleaner(_BatchCleanerBase):
 
             result[k] = np.asarray(v)
 
-        if self.drop_index and self.index_name in result:
-            result.pop(self.index_name)
         return result
 
 
@@ -1367,6 +1366,106 @@ class MzPeakArrayDataReader(Sequence[_SpectrumArrays]):
         else:
             raise NotImplementedError(prefix)
 
+    def _read_data_for_indices(self, indices: Iterable[int]) -> dict[int, _SpectrumArrays]:
+        """
+        Read the data arrays of several entities, decoding each row group once.
+
+        The arrays of every entity are the same as those returned by ``self[index]``,
+        this is only faster when several entities share a row group. Of the signal
+        table, only the row groups spanned by a single entity are held at a time,
+        besides the rows of the requested entities.
+
+        Parameters
+        ----------
+        indices : Iterable[int]
+            The entity indices to read, in any order. Duplicates are read once.
+
+        Returns
+        -------
+        dict[int, dict[str, np.ndarray]]:
+            The arrays of each entity, keyed by its index, in ascending order.
+        """
+        wanted = sorted({int(i) for i in indices})
+        if self._point_index.init:
+            data_index, column = self._point_index, "point"
+        else:
+            data_index, column = self._chunk_index, "chunk"
+        index_name = f"{self._namespace}_index"
+        value_set = pa.array(wanted, type=pa.uint64())
+
+        def load(row_group: int) -> tuple[pa.StructArray, np.ndarray]:
+            if column == "point":
+                batches = [self.handle.read_row_group(row_group, columns=[column])]
+            else:
+                # Chunk rows are large, so stream them and stop after the last wanted entity
+                batches = self.handle.iter_batches(128, row_groups=[row_group], columns=[column])
+            stats = data_index.row_group_index_ranges[row_group]
+            last = wanted[bisect_right(wanted, stats.end) - 1]
+            # The format requires rows sorted by entity. Do not stop early in a file that breaks
+            # this rule, because rows of a wanted entity may still follow.
+            in_order, previous = True, None
+            found = []
+            for batch in batches:
+                rows = batch[column]
+                keys = pc.struct_field(rows, index_name)
+                selected = rows.filter(pc.is_in(keys, value_set=value_set))
+                if isinstance(selected, pa.ChunkedArray):
+                    found.extend(selected.chunks)
+                else:
+                    found.append(selected)
+                if column == "chunk" and len(keys):
+                    values = np.asarray(keys)
+                    follows = values[0] == stats.start if previous is None else values[0] >= previous
+                    in_order = in_order and follows and np.all(values[1:] >= values[:-1])
+                    previous = values[-1]
+                    if in_order and previous > last:
+                        break
+            rows = pa.concat_arrays(found)
+            keys = np.asarray(pc.struct_field(rows, index_name))
+            # Searching below needs sorted keys, which writers normally guarantee
+            if np.any(keys[1:] < keys[:-1]):
+                order = np.argsort(keys, kind="stable")
+                rows, keys = rows.take(order), keys[order]
+            return rows, keys
+
+        loaded: dict[int, tuple[pa.StructArray, np.ndarray]] = {}
+        result = {}
+        for index in wanted:
+            row_groups = data_index.row_groups_for_index(index)
+            # Keep only the row groups that this entity needs
+            loaded = {rg: loaded[rg] if rg in loaded else load(rg) for rg in row_groups}
+            parts = []
+            for rows, keys in loaded.values():
+                start = np.searchsorted(keys, index, side="left")
+                end = np.searchsorted(keys, index, side="right")
+                if end > start:
+                    parts.append(rows.slice(start, end - start))
+            result[index] = self._clean_entity(index, column, parts)
+        return result
+
+    def _clean_entity(self, index: int, column: str, parts: list[pa.StructArray]) -> _SpectrumArrays:
+        """Decode the raw rows of one entity, the same way :meth:`_read_data_for` does."""
+        if not parts:
+            # No rows were found, let the single entity read decide what that means
+            return self._read_data_for(index)
+        delta_model = None
+        if self._delta_model_series is not None:
+            delta_model = self._delta_model_series[index]
+        if column == "chunk":
+            return self._expand_chunks(
+                pa.chunked_array(parts),
+                delta_model=delta_model if self._do_null_filling else None,
+            )
+        data = pa.record_batch(pa.concat_arrays(parts))
+        skip = [
+            name
+            for name in (f"{self._namespace}_index", f"{self._namespace}_time")
+            if name in data.column_names
+        ]
+        return self._clean_point_batch(
+            data.drop_columns(skip), delta_model, drop_index=True, has_mulitple_indices=False
+        )
+
     def __getitem__(self, index: int | slice) -> _SpectrumArrays:
         if isinstance(index, slice):
             return self.read_data_for_range(index)
@@ -1478,8 +1577,6 @@ class _DataBatchIter(
         self.buffer_format = buffer_format
         self.inner = inner
         self._empty_arrays = _empty_arrays
-        if self.inner._peek is not None:
-            self._coerce_peeked()
 
     @property
     def current_index(self) -> int:
@@ -1488,33 +1585,27 @@ class _DataBatchIter(
     def empty_arrays(self) -> _SpectrumArrays | None:
         return self._empty_arrays.copy() if self._empty_arrays is not None else None
 
-    def _coerce_peeked(self):
-        self.inner._peek = (
-            self.inner._peek[0],
-            self.batch_cleaner.expand(self.inner._peek[1]),
-        )
-
     def peek(self) -> tuple[int, _SpectrumArrays] | None:
-        if self.inner._peek is None:
-            try:
-                self.inner._peek = next(self.inner)
-                self._coerce_peeked()
-            except StopIteration:
-                return None
-        return self.inner._peek
+        peeked = self.inner.peek()
+        if peeked is None:
+            return None
+        return (peeked[0], self.batch_cleaner.expand(peeked[1]))
 
     def __next__(self) -> tuple[int, _SpectrumArrays]:
-        if self.inner._peek is not None:
-            val = self.inner._peek
-            self.inner._peek = None
-            self.peek()
-            return val
         i, batch = next(self.inner)
         return (i, self.batch_cleaner.expand(batch))
 
+    # Moving only needs the index, so the rows that are passed over are not decoded.
+    # The peeked item is kept, as the index after a gap would be lost otherwise.
+    def index(self) -> int | None:
+        return self.inner.index()
+
+    def seek(self, index: int) -> bool:
+        try:
+            return self.inner.seek(index)
+        except StopIteration:
+            # The data ends before `index`
+            return False
+
     def __repr__(self):
         return f"{self.__class__.__name__}({self.buffer_format}, {self.inner})"
-
-    def _skip_ahead(self, index):
-        if index >= self.inner.current_index:
-            self.inner.seek(index)
